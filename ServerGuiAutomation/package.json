@@ -1,5 +1,5 @@
 {
-  "name": "rising2-server-launcher",
+  "name": "rising2-server-gui-automation",
   "private": true,
   "description": "Not a Node project: these scripts only wrap the Docker (MinGW) builds of the C programs.",
   "scripts": {

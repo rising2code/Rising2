@@ -1,5 +1,5 @@
 /*
- * Rising2 server launcher (r2launch.exe)
+ * ServerGuiAutomation (r2launch.exe)
  *
  * Starts the Rising Eagle dedicated server (an MFC dialog app from 2008) and
  * does what a person would do in its window: type the nickname and password,

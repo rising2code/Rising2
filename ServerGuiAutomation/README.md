@@ -1,4 +1,4 @@
-# Rising2 Server Launcher
+# ServerGuiAutomation
 
 `r2launch.exe` starts the 2008 **official dedicated server** (`Official_DedicatedServer_131.exe`) and does the
 clicking for you: types the server account into the login page, presses **Login**, picks a profile, and presses **Start**.

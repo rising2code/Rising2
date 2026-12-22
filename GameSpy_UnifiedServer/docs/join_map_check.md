@@ -102,7 +102,7 @@ With separate installs the same edit would have stopped at step 1 with
 
 1. **Never change a published level in place.** An edited level gets a new folder name
    (`eiffel2_v3`); the client can hold only one version per path.
-2. **The server publishes what it really runs.** `r2launch` (Rising2_ServerLauncher) reads
+2. **The server publishes what it really runs.** `r2launch` (ServerGuiAutomation) reads
    the server's `gameserver.tcl` at start, hashes it and every level folder it lists
    (SHA-256 over all files, not just `*.n2`), and sends that manifest to the master server,
    authenticated by the server's GP account. The master shows it with the server list.

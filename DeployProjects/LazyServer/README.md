@@ -33,7 +33,7 @@ failed start can be looked at: `ssh root@ip.<domain>`. `GAME_ZIP_URL=none` skips
 Containers (all `network_mode: host`):
 
 * `gamespy` - [GameSpy_UnifiedServer](../../GameSpy_UnifiedServer) (login, server list, stats)
-* `official` - [ServerLauncher](../../ServerLauncher) image, official profile (ranked)
+* `official` - [ServerGuiAutomation](../../ServerGuiAutomation) image, official profile (ranked)
 * `fun` - same image, a second profile on another port
 
 The dedicated servers get `*.reagspy.com -> PUBLIC_IP` through `extra_hosts`.

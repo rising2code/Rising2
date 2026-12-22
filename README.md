@@ -25,7 +25,7 @@ piece the game expects, without changing the game itself:
 | Module | What | Why | Built with |
 |---|---|---|---|
 | [GameSpy_UnifiedServer](GameSpy_UnifiedServer/) | Every GameSpy service the game uses (login, server list, QR2, CD key, Auth, Sake, Competition) in one container | Online play needs it; it also **saves stats/rank** from the official server's reports | Python (stdlib), SQLite, Docker |
-| [ServerLauncher](ServerLauncher/) | `r2launch.exe`: logs the official dedicated server in, picks a profile, presses Start | The 2008 server only starts by clicking; this makes it run unattended (Docker + Wine) | C, Win32 |
+| [ServerGuiAutomation](ServerGuiAutomation/) | `r2launch.exe`: logs the official dedicated server in, picks a profile, presses Start | The 2008 server only starts by clicking; this makes it run unattended (Docker + Wine) | C, Win32 |
 | [Launcher](Launcher/) | Player pre-launcher: hosts redirect, duplicate client, undocumented info, links | One click to point the game at the fan server; replaces REExtraUtils | Go + WebView2 |
 | [PackageManager](PackageManager/) | `r2pkg`: game files as small versioned packages (install, update, verify, reset) | Update one part without downloading the whole game again | Go |
 | [MapEditor](MapEditor/) | Opens, edits and exports Rising Eagle (Nebula 2) levels; bot navmesh | New maps and changes to old ones | Electron, three.js, Recast |
@@ -48,8 +48,8 @@ piece the game expects, without changing the game itself:
 Player PC                                     On-demand VM (OVH)
 ┌──────────────────┐   hosts redirect         ┌───────────────────────────────────┐
 │ Rising2 Launcher │ ───────────────┐         │ GameSpy_UnifiedServer  (gamespy)  │
-│ Rising Eagle     │ ── *.reagspy ──┼───────> │ ServerLauncher + official server  │
-└──────────────────┘                          │ ServerLauncher + fun server       │
+│ Rising Eagle     │ ── *.reagspy ──┼───────> │ ServerGuiAutomation    (official) │
+└──────────────────┘                          │ ServerGuiAutomation    (fun)      │
                                               └───────────────▲───────────────────┘
 rising2.net (LandingPage) ─┐                                  │ create / delete
 Discord /start /stop ──────┴──> CF-Worker (+ R2 state) ───────┘
@@ -66,12 +66,12 @@ Discord /start /stop ──────┴──> CF-Worker (+ R2 state) ──�
 | ![Landing page](DeployProjects/docs/LandingPage/screenshot.png) | ![Landing page in Hebrew](DeployProjects/docs/LandingPage/screenshot-he.png) |
 
 The server-side modules have no UI of their own: GameSpy_UnifiedServer has an admin CLI and JSON pages,
-ServerLauncher drives the original server's window, and the deploy steps run in a terminal.
+ServerGuiAutomation drives the original server's window, and the deploy steps run in a terminal.
 
 ## Start here
 
 * **Play:** get the game + launcher from [rising2.net](https://rising2.net), run the launcher, *Apply redirect*.
 * **Run a server locally:** `docker compose up -d --build` in [GameSpy_UnifiedServer](GameSpy_UnifiedServer/)
-  and [ServerLauncher](ServerLauncher/).
+  and [ServerGuiAutomation](ServerGuiAutomation/).
 * **Host it the 0$-idle way:** follow [DeployProjects/Deploy](DeployProjects/Deploy/).
 * **Make a map:** `npm install && npm start` in [MapEditor](MapEditor/).

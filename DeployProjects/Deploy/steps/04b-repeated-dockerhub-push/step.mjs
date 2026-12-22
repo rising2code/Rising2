@@ -1,5 +1,5 @@
 // Docker Hub: builds the game server images from this repo and pushes them (:latest, plus the commit).
-// Run it after changing GameSpy_UnifiedServer / ServerLauncher; the VM pulls :latest at its next start.
+// Run it after changing GameSpy_UnifiedServer / ServerGuiAutomation; the VM pulls :latest at its next start.
 import fs from "node:fs";
 import path from "node:path";
 import { REPO, docker, dockerLogin } from "../../lib.mjs";

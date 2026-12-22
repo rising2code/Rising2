@@ -2,7 +2,7 @@
 # The game files are NOT in the image: mount the install folder at /game (see README).
 FROM debian:bookworm-slim
 LABEL org.opencontainers.image.source="https://github.com/rising2code/Rising2" \
-      rising2.dockerfile="ServerLauncher/docker/Dockerfile"
+      rising2.dockerfile="ServerGuiAutomation/docker/Dockerfile"
 
 RUN dpkg --add-architecture i386 \
  && apt-get update \

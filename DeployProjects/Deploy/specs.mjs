@@ -25,7 +25,7 @@ export const S = {
 export const IMAGES = [
   { name: "rising2-gamespy-mock-server", dir: "GameSpy_UnifiedServer", dockerfile: "GameSpy_UnifiedServer/Dockerfile", env: "IMG_GAMESPY",
     about: "the GameSpy mock: login, server list, stats" },
-  { name: "rising2-re-dedicated-server", dir: "ServerLauncher", dockerfile: "ServerLauncher/docker/Dockerfile", env: "IMG_DEDICATED",
+  { name: "rising2-re-dedicated-server", dir: "ServerGuiAutomation", dockerfile: "ServerGuiAutomation/docker/Dockerfile", env: "IMG_DEDICATED",
     about: "the Rising Eagle dedicated server under Wine" },
   { name: "rising2-server-dl-manager", dir: "ServerDlManager", dockerfile: "ServerDlManager/Dockerfile", env: "IMG_DL_MANAGER",
     about: "downloads Game.zip once into the shared folder the game servers mount" },

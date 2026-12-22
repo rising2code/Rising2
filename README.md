@@ -27,6 +27,7 @@ piece the game expects, without changing the game itself:
 | [GameSpy_UnifiedServer](GameSpy_UnifiedServer/) | Every GameSpy service the game uses (login, server list, QR2, CD key, Auth, Sake, Competition) in one container | Online play needs it; it also **saves stats/rank** from the official server's reports | Python (stdlib), SQLite, Docker |
 | [ServerLauncher](ServerLauncher/) | `r2launch.exe`: logs the official dedicated server in, picks a profile, presses Start | The 2008 server only starts by clicking; this makes it run unattended (Docker + Wine) | C, Win32 |
 | [Launcher](Launcher/) | Player pre-launcher: hosts redirect, duplicate client, undocumented info, links | One click to point the game at the fan server; replaces REExtraUtils | Go + WebView2 |
+| [PackageManager](PackageManager/) | `r2pkg`: game files as small versioned packages (install, update, verify, reset) | Update one part without downloading the whole game again | Go |
 | [MapEditor](MapEditor/) | Opens, edits and exports Rising Eagle (Nebula 2) levels; bot navmesh | New maps and changes to old ones | Electron, three.js, Recast |
 | [DeployProjects](DeployProjects/) | Website, Cloudflare Worker, on-demand OVH VM, step-by-step deploy | Run all of the above for ~0$ while idle | HTML/JS, CF Workers + R2, bash, Docker |
 | [Docs](Docs/) | Research PDFs: wire format, revival findings, hosting price comparisons | Background for the decisions above | |

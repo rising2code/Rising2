@@ -1,6 +1,6 @@
-# Rising2 PackageManager: package structure (DRAFT 3, for review)
+# Rising2 PackageManager: package structure
 
-Nothing is implemented yet, and no question is open. Details I filled in are marked **[mine]**.
+How packages are stored, installed and published. v1 implements all of it except section 11.
 
 ## 0. Goal
 
@@ -53,7 +53,7 @@ pkgs/
 * The structure is fixed, so no yaml contains these paths:
   `pkgs/{name}/{version}/manifest.yaml` and `pkgs/{name}/{version}/files.zip`.
 * Names and versions become folders, so names allow only letters, digits, `-` and `_`, and versions are
-  always three numbers. **[mine]**
+  always three numbers.
 * A published version is **immutable**; a fix is a new version.
 * **SHA3 always means SHA3-384** (96 hex characters).
 
@@ -137,7 +137,7 @@ remove: []
 
 * **SHA3** proves a download is right. **CRC32** quickly finds changed local files. It is the same CRC32
   that zip files already store, so extraction checks it too. It detects changes, not tampering.
-* The zip holds exactly the paths in `files`; otherwise the install is refused. **[mine]**
+* The zip holds exactly the paths in `files`; otherwise the install is refused.
 * `files` never has wildcards. The rules may: `?` = one character, `*` = anything inside one folder,
   `**` = any folder depth.
 * **`ignore` on a file the package itself ships** means: install it if missing, then it belongs to the
@@ -161,7 +161,7 @@ stash/
 ```
 
 * There is no `$root` option in the CLI. The library accepts another **base folder** (the one holding all
-  three), which the tests need. **[mine]**
+  three), which the tests need.
 * In the server container the exe must sit on the mounted volume, so all three folders survive a restart.
 
 ## 4. Layers
@@ -182,7 +182,9 @@ layers:
 1. A newly installed package goes on top. Missing dependencies go directly below it.
 2. An update keeps the package's place.
 3. If several packages have the same path, the **highest** one owns it.
-4. When a file's owner changes (install, update, pop, delete), the new owner's copy is written.
+4. For an owned file, only the `ignore` rules of its owner and the packages above it count. So a mod that
+   ships `settings.n2` without ignoring it does replace the player's copy (after asking).
+5. When a file's owner changes (install, update, pop, delete), the new owner's copy is written.
 
 So the expected content of every file is always known. `clear()` and re-download stays the simplest way
 out if something is still wrong.
@@ -211,7 +213,7 @@ Functions marked **S** can destroy files that no package has, so they take `onDi
 | `downloadManifest()` | | Fetch `Packages.yaml`: all available packages |
 | `downloadPkgManifest(pkg, ver=latest)` | | Fetch one package manifest and check its SHA3 |
 | `download(pkg, ver=latest)` | S | Download, check, extract. Fails if a dependency is missing |
-| `downloadTree(pkg, ver=latest)` | S | The same, with missing dependencies first |
+| `downloadTree(pkg, ver=latest)` | S | The same, with missing dependencies first. An installed dependency that doesn't fit moves to a version that does |
 | `update(pkg)` | S | Move to the latest version in the same layer, with any new dependencies. Files the new version dropped are removed |
 | `verify(pkg)` | | Check its files against the local manifest. No network |
 | `verifyTree(pkg)` | | `verify` for the package and its dependencies |
@@ -241,14 +243,14 @@ The CLI and Launcher call with `ask`, show the list, let the user pick stash, de
 again. If nothing would be lost, no question is asked, except for `clear()`, which always confirms.
 
 The list comes inside the error instead of from a separate `getStashFiles()`, because it depends on the
-operation: `update(EXES)` and `clear()` affect different files. **[mine]**
+operation: `update(EXES)` and `clear()` affect different files.
 
 Stashes are never deleted automatically, only by `clearStash()`. A server has nobody to ask, so its
 container passes `stash` or `discard` itself.
 
 ### pop
 
-* The top layer never has anything depending on it, so `pop()` can't break another package.
+* Refused if another package needs the top one. That is rare: dependencies are normally below.
 * A shadowed file can belong to **any** lower layer, not only the new top one. Only the packages that own
   such files are downloaded again, in their installed versions.
 * Downloads happen before anything is removed, so a failed `pop()` changes nothing.
@@ -275,7 +277,7 @@ container passes `stash` or `discard` itself.
    `Packages.yaml`. With `s3=true` it also uploads it to S3.
 
 `pack` doesn't touch `Packages.yaml`: that holds the manifest's SHA3, which changes with every edit. So
-after editing a manifest again, run `publish` again. **[mine]**
+after editing a manifest again, run `publish` again.
 
 A fresh manifest shows where the manual parts go, as comments:
 
@@ -335,10 +337,11 @@ one is behind it:
 
 | Variable | Example | Default |
 |---|---|---|
-| `R2PKG_STORE` | `E:\mock` or `https://<bucket>.<endpoint>/<prefix>` | the public URL built into the exe |
+| `R2PKG_STORE` | `E:\mock` or `https://<bucket>.<endpoint>/<prefix>` | the public URL built into the exe (`STORE_URL` when building; not chosen yet) |
 | `R2PKG_LOCAL_STORE` | `E:\mock` | none; needed by `pack` and `publish` |
 | `R2PKG_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_PREFIX` | | none; needed by `publish` |
 | `R2PKG_S3_ACCESS_KEY`, `_SECRET_KEY` | | none; needed by `publish` |
+| `R2PKG_S3_ACL` | `public-read` | none: the bucket's own policy decides who can read |
 
 * Switching from mock to real is only `R2PKG_STORE`; no code changes.
 * The signed S3 code is a separate Go package that the Launcher doesn't import. Keys come only from the
@@ -353,8 +356,6 @@ one is behind it:
 * Compare paths ignoring case (Windows), but write the manifest's exact spelling (Linux servers). Two
   paths that differ only by case are refused.
 * **Every file stays byte-identical**, text included: no line ending or encoding changes, ever.
-  Git does convert line endings in this repo (`core.autocrlf=true`), so `testdata/` needs a `-text` rule in
-  `.gitattributes`, or its hashes would break on checkout.
 * Refuse a `remove` rule that starts with a wildcard folder, such as `**` or `*/...`.
 * If the game is running, its EXEs are locked: check before changing anything and say so.
 
@@ -449,17 +450,22 @@ ignore:
 
 ```
 PackageManager/
-  go.mod                 module rising2packagemanager, Go 1.24
-  *.go                   library: layers, verify, stash, pack, folder + HTTPS store
+  formats.go             the YAML files: reading, checking, writing
+  paths.go               path safety and wildcards
+  store.go               local folder and HTTPS stores
+  publish.go             pack, publish
+  manager.go             layers, owners, dependencies
+  verify.go              file states
+  change.go              install, update, reset, pop, clear, stash
   s3store/               signed S3 upload, only used by the CLI
-  cmd/r2pkg/main.go      CLI
-  testdata/              small mock store
+  cmd/r2pkg/             CLI
   Dockerfile             tests, then builds the Windows and Linux exe
+  docker-compose.test.yml   tests the S3 upload against a local S3 server
 ```
 
-* All builds and tests run in Docker, with temporary base folders.
+* All builds and tests run in Docker, with generated text and binary files in temporary folders.
 * SHA3 and CRC32 come from Go's standard library; YAML needs one dependency.
-* The Launcher will import the library from the sibling folder, so its Docker build must then see
+* The Launcher will later import the library from the sibling folder, so its Docker build must then see
   `PackageManager/` too (today it only sees `Launcher/`).
 
 ## 11. Not in v1

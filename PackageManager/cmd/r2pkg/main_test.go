@@ -83,13 +83,35 @@ func TestCommands(t *testing.T) {
 	if got, _ := filepath.Glob(filepath.Join(base, "stash", "*", "a.txt")); len(got) != 1 {
 		t.Fatalf("stash: %v", got)
 	}
-	ok("", "clearStash")
-	if do("s\n", "clear") == nil { // nothing to stash, so only d confirms
-		t.Fatal("clear needs a d")
+	if do("", "clearStash") == nil {
+		t.Fatal("clearStash must ask")
 	}
-	ok("d\n", "clear")
+	if got, _ := filepath.Glob(filepath.Join(base, "stash", "*", "a.txt")); len(got) != 1 {
+		t.Fatal("the stash is gone without a yes")
+	}
+	ok("d\n", "clearStash")
+	ok("", "clearStash") // already empty
+	ok("", "top")
+	os.WriteFile(file, []byte("edited"), 0o644)
+	if do("", "pop", "--yes") == nil || do("y\n", "pop") == nil { // --yes is not for lost files
+		t.Fatal("pop must ask about the edited file")
+	}
+	content("edited")
+	ok("a\n", "pop")
 	content("")
-	for _, bad := range [][]string{{"nope"}, {"pop", "x"}, {"download"}, {"clear", "--force"}, {"pop", "--s3"}} {
+	ok("", "download", "P")
+	ok("", "pop", "--yes")
+	content("")
+	ok("", "download", "P")
+	ok("", "resetAll", "--ignored")
+	ok("", "clearStash", "--yes")
+	if do("s\n", "clear") == nil { // nothing to stash, so only y confirms
+		t.Fatal("clear needs a y")
+	}
+	ok("y\n", "clear")
+	content("")
+	for _, bad := range [][]string{{"nope"}, {"pop", "x"}, {"download"}, {"clear", "--force"}, {"pop", "--s3"},
+		{"update", "P", "--ignored"}, {"resetAll", "--yes"}, {"resetAll", "--dirty=stash"}, {"top", "--ignored", "--with-downloaded-ignored"}} {
 		if err := do("", bad...); !errors.Is(err, errUsage) {
 			t.Errorf("%v: %v", bad, err)
 		}

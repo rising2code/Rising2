@@ -31,8 +31,9 @@ const usage = `r2pkg: installs the Rising2 game files as packages, into Rising2-
   verify       PKG                  check its files
   verifyTree   PKG                  the same, with what it depends on
   verifyAll                         check everything, and find extra files
-  reset FILE [PKG] [local|latest]   restore one file
-  resetAll                          restore all changed files, move out extra ones
+  reset FILE [PKG] [local|latest]   restore one file, even an ignored one
+  resetAll                          restore all changed files, remove extra ones
+  top                               show the top package and what pop would do
   pop                               remove the top package
   delete PKG                        remove a package
   clear                             delete everything in Rising2-data
@@ -42,7 +43,15 @@ const usage = `r2pkg: installs the Rising2 game files as packages, into Rising2-
   publish PKG VER [--s3]            make a packed version available (and upload it)
 
 Options:
-  --dirty=ask|stash|discard         for files that would be lost (default: ask)
+  --dirty=ask|stash-unknown|stash-all|discard
+                      for files that would be lost (default: ask)
+                      stash-unknown keeps changed and added files,
+                      stash-all also ignored and removable ones
+  --ignored           verify, resetAll, top, pop, delete: include all ignored files
+  --with-downloaded-ignored
+                      the same, but only those that a package has
+  --yes               pop, clear, clearStash: don't ask if nothing would be lost
+  --verbose           list every file, however many there are
 
 Environment:
   R2PKG_STORE         where packages come from: a URL, or a local folder
@@ -73,18 +82,30 @@ func main() {
 
 func run(ctx context.Context, argv []string) error {
 	var args []string
-	dirty, s3 := r2pkg.Ask, false
+	dirty, s3, yes, verbose, scope := r2pkg.Ask, false, false, false, r2pkg.KeepIgnored
 	for _, a := range argv {
 		switch {
 		case a == "--dirty=ask":
-		case a == "--dirty=stash":
-			dirty = r2pkg.Stash
+		case a == "--dirty=stash-unknown":
+			dirty = r2pkg.StashUnknown
+		case a == "--dirty=stash-all":
+			dirty = r2pkg.StashAll
 		case a == "--dirty=discard":
 			dirty = r2pkg.Discard
 		case a == "--s3":
 			s3 = true
+		case a == "--yes":
+			yes = true
+		case a == "--verbose":
+			verbose = true
+		case a == "--ignored" && scope == r2pkg.KeepIgnored:
+			scope = r2pkg.AllIgnored
+		case a == "--with-downloaded-ignored" && scope == r2pkg.KeepIgnored:
+			scope = r2pkg.DownloadedIgnored
+		case a == "--ignored", a == "--with-downloaded-ignored":
+			return fmt.Errorf("use only one of --ignored and --with-downloaded-ignored: %w", errUsage)
 		case strings.HasPrefix(a, "--"):
-			return fmt.Errorf("unknown option %s: %w", a, errUsage)
+			return fmt.Errorf("unknown option %s%s: %w", a, didYouMean(a, options), errUsage)
 		default:
 			args = append(args, a)
 		}
@@ -95,8 +116,21 @@ func run(ctx context.Context, argv []string) error {
 	}
 	cmd := strings.ToLower(args[0])
 	args = args[1:]
-	if s3 && cmd != "publish" {
-		return errUsage
+	if !slices.ContainsFunc(commands, func(c string) bool { return strings.EqualFold(c, cmd) }) {
+		return fmt.Errorf("unknown command %s%s: %w", cmd, didYouMean(cmd, commands), errUsage)
+	}
+	for _, o := range []struct {
+		used bool
+		name string
+		cmds []string
+	}{
+		{s3, "--s3", []string{"publish"}},
+		{yes, "--yes", []string{"pop", "clear", "clearstash"}},
+		{scope != r2pkg.KeepIgnored, "--ignored", []string{"verify", "verifytree", "verifyall", "resetall", "top", "pop", "delete"}},
+	} {
+		if o.used && !slices.Contains(o.cmds, cmd) {
+			return fmt.Errorf("%s doesn't work with %s, only with %s: %w", o.name, cmd, strings.Join(o.cmds, ", "), errUsage)
+		}
 	}
 	count := func(lo, hi int) bool { return len(args) >= lo && len(args) <= hi }
 
@@ -105,6 +139,7 @@ func run(ctx context.Context, argv []string) error {
 		return err
 	}
 	m := &r2pkg.Manager{Base: base, Warn: func(s string) { fmt.Fprintln(os.Stderr, s) }, Progress: progress()}
+	m.Changed = func(r *r2pkg.Result) { showResult(r, verbose) }
 	location := os.Getenv("R2PKG_STORE")
 	if location == "" {
 		location = defaultStore
@@ -126,16 +161,35 @@ func run(ctx context.Context, argv []string) error {
 		err := f(dirty)
 		var d *r2pkg.DirtyError
 		if errors.As(err, &d) {
-			choice, e := askUser(d.Files)
+			if yes && len(d.Files) == 0 {
+				return f(r2pkg.Discard)
+			}
+			choice, e := askUser(cmd, d.Files)
 			if e != nil {
 				return e
 			}
 			err = f(choice)
 		}
-		if err == nil {
-			fmt.Println("Done.")
-		}
 		return err
+	}
+	showTop := func() error {
+		p, r, err := m.Top(scope)
+		if err != nil {
+			return err
+		}
+		list, err := m.Installed()
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Top layer: %s %s, %s  %s\n", p.Name, p.Version, nFiles(len(p.Files)), p.Description)
+		if n := len(list); n > 1 {
+			fmt.Printf("Below it:  %s %s\n", list[n-2].Name, list[n-2].Version)
+		} else {
+			fmt.Println("Below it:  nothing, it is the only layer")
+		}
+		fmt.Println("pop would do this:")
+		showFiles(r, verbose)
+		return nil
 	}
 
 	switch cmd {
@@ -152,7 +206,11 @@ func run(ctx context.Context, argv []string) error {
 			for _, v := range p.Versions {
 				vers = append(vers, v.Version.String())
 			}
-			fmt.Printf("%-24s %s\n%-24s versions: %s\n", p.Name, p.Description, "", strings.Join(vers, ", "))
+			group := ""
+			if p.GuiText != "" {
+				group = "[" + p.GuiText + "] "
+			}
+			fmt.Printf("%-24s %s%s\n%-24s versions: %s\n", p.Name, group, p.Description, "", strings.Join(vers, ", "))
 		}
 		return nil
 	case "downloadpkgmanifest":
@@ -167,7 +225,7 @@ func run(ctx context.Context, argv []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("%s %s  %s\n%d files, download %s\n", p.Name, p.Version, p.Description, len(p.Files), size(p.Zip.SizeBytes))
+		fmt.Printf("%s %s  %s\n%s, download %s\n", p.Name, p.Version, p.Description, nFiles(len(p.Files)), size(p.Zip.SizeBytes))
 		for _, d := range p.DependsOn {
 			fmt.Println("needs", d)
 		}
@@ -202,7 +260,15 @@ func run(ctx context.Context, argv []string) error {
 		if !count(1, 1) {
 			return errUsage
 		}
-		return change(func(d r2pkg.OnDirty) error { return m.Update(ctx, args[0], d) })
+		return change(func(d r2pkg.OnDirty) error {
+			m.Changed = func(r *r2pkg.Result) {
+				if len(r.Layers) == 0 {
+					fmt.Printf("%s is already at the latest version.\n", args[0])
+				}
+				showResult(r, verbose)
+			}
+			return m.Update(ctx, args[0], d)
+		})
 	case "verify", "verifytree":
 		if !count(1, 1) {
 			return errUsage
@@ -211,13 +277,13 @@ func run(ctx context.Context, argv []string) error {
 		if cmd == "verifytree" {
 			check = m.VerifyTree
 		}
-		r, err := check(args[0])
+		r, err := check(args[0], scope)
 		return report(r, err)
 	case "verifyall":
 		if !count(0, 0) {
 			return errUsage
 		}
-		return report(m.VerifyAll())
+		return report(m.VerifyAll(scope))
 	case "reset":
 		if !count(1, 3) {
 			return errUsage
@@ -234,17 +300,30 @@ func run(ctx context.Context, argv []string) error {
 				return errUsage
 			}
 		}
+		if err := showInfo(m, args[0]); err != nil {
+			return err
+		}
 		return change(func(d r2pkg.OnDirty) error { return m.Reset(ctx, args[0], pkg, latest, d) })
+	case "top":
+		if !count(0, 0) {
+			return errUsage
+		}
+		return showTop()
 	case "resetall", "pop", "clear":
 		if !count(0, 0) {
 			return errUsage
 		}
+		if cmd == "pop" {
+			if err := showTop(); err != nil {
+				return err
+			}
+		}
 		return change(func(d r2pkg.OnDirty) error {
 			switch cmd {
 			case "resetall":
-				return m.ResetAll(ctx, d)
+				return m.ResetAll(ctx, d, scope)
 			case "pop":
-				return m.Pop(ctx, d)
+				return m.Pop(ctx, d, scope)
 			}
 			return m.Clear(d)
 		})
@@ -252,12 +331,12 @@ func run(ctx context.Context, argv []string) error {
 		if !count(1, 1) {
 			return errUsage
 		}
-		return change(func(d r2pkg.OnDirty) error { return m.Delete(ctx, args[0], d) })
+		return change(func(d r2pkg.OnDirty) error { return m.Delete(ctx, args[0], d, scope) })
 	case "clearstash":
 		if !count(0, 0) {
 			return errUsage
 		}
-		return m.ClearStash()
+		return clearStash(m, yes)
 
 	case "pack", "publish":
 		local := r2pkg.DirStore(os.Getenv("R2PKG_LOCAL_STORE"))
@@ -277,7 +356,8 @@ func run(ctx context.Context, argv []string) error {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("Packed. Add dependencies and rules here if needed:\n  %s\nThen run: r2pkg publish %s %s\n", file, args[1], v)
+			fmt.Printf("Packed files.zip and manifest.yaml. Add dependencies and rules here if needed:\n  %s\n"+
+				"Players see it only after: r2pkg publish %s %s\n", file, args[1], v)
 			return nil
 		}
 		var remote r2pkg.WritableStore
@@ -293,7 +373,7 @@ func run(ctx context.Context, argv []string) error {
 		if err := r2pkg.Publish(ctx, local, remote, args[0], v); err != nil {
 			return err
 		}
-		fmt.Println("Published.")
+		fmt.Printf("Published: %s %s is now in Packages.yaml. The zip and manifest weren't changed.\n", args[0], v)
 		return nil
 	}
 	return errUsage
@@ -321,34 +401,201 @@ func report(r *r2pkg.Report, err error) error {
 			fmt.Printf("  overlap    %s  [%s]\n", f.Path, strings.Join(f.ClaimedBy, " < "))
 		}
 	}
+	downloaded := 0
+	for _, f := range r.Files {
+		if f.State == r2pkg.Ignored && f.Owner != "" {
+			downloaded++
+		}
+	}
+	if downloaded > 0 {
+		fmt.Printf("Note: ignored files weren't checked. %d of them come from a package, use --with-downloaded-ignored to check those.\n", downloaded)
+	}
 	fmt.Printf("%d ok, %d ignored, %d shadowed\n", r.Count(r2pkg.OK), r.Count(r2pkg.Ignored), r.Count(r2pkg.Shadowed))
 	if n := len(r.Dirty()); n > 0 {
-		fmt.Printf("%d files need attention.\n", n)
+		fmt.Printf("%s need attention.\n", nFiles(n))
 		return errNotClean
 	}
 	fmt.Println("Clean.")
 	return nil
 }
 
-func askUser(files []r2pkg.FileStatus) (r2pkg.OnDirty, error) {
-	if len(files) == 0 {
-		fmt.Println("This deletes everything in Rising2-data. No changed or added files would be lost.")
-		fmt.Print("[d]elete or [c]ancel? ")
+func askUser(cmd string, files []r2pkg.FileStatus) (r2pkg.OnDirty, error) {
+	all, unknown := len(files), 0
+	var choices []string
+	if all == 0 {
+		fmt.Println("No changed or added files would be lost.")
+		fmt.Printf("%s: [y]es or [c]ancel? ", cmd)
+		choices = []string{"yes"}
 	} else {
 		fmt.Println("These files would be lost:")
 		for _, f := range files {
 			fmt.Printf("  %-9s  %10s  %s\n", f.State, size(f.SizeBytes), f.Path)
+			if f.State.Unknown() {
+				unknown++
+			}
 		}
-		fmt.Print("[s]tash them first, [d]elete them, or [c]ancel? ")
+		choices = []string{"stash-all", "delete"}
+		if unknown > 0 { // otherwise it would be the same as delete
+			choices = append(choices, "stash-unknown")
+			fmt.Printf("[s]tash-unknown (%d), ", unknown)
+		}
+		fmt.Printf("stash-[a]ll (%d), [d]elete (%d), or [c]ancel? ", all, all)
 	}
-	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-	switch a := strings.ToLower(strings.TrimSpace(line)); {
-	case slices.Contains([]string{"s", "stash"}, a) && len(files) > 0:
-		return r2pkg.Stash, nil
-	case slices.Contains([]string{"d", "delete"}, a):
+	switch answer(append(choices, "cancel")) {
+	case "stash-unknown":
+		return r2pkg.StashUnknown, nil
+	case "stash-all":
+		return r2pkg.StashAll, nil
+	case "delete", "yes":
 		return r2pkg.Discard, nil
 	}
-	return 0, errors.New("cancelled, nothing was changed")
+	return 0, errCancelled
+}
+
+var errCancelled = errors.New("cancelled, nothing was changed")
+
+// answer reads one of the choices, by name or letter, and repeats what was chosen.
+// Anything else is "cancel".
+func answer(choices []string) string {
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	typed := strings.ToLower(strings.TrimSpace(line))
+	fmt.Println()
+	for _, c := range choices {
+		letter := c[:1]
+		if c == "stash-all" {
+			letter = "a"
+		}
+		if typed == c || typed == letter {
+			fmt.Printf("You chose '%s'.\n", c)
+			return c
+		}
+	}
+	fmt.Printf("%q isn't one of the choices, so nothing happens.\n", typed)
+	return "cancel"
+}
+
+func clearStash(m *r2pkg.Manager, yes bool) error {
+	list, err := m.Stashes()
+	if err != nil {
+		return err
+	}
+	files := 0
+	for _, s := range list {
+		fmt.Printf("  %s  %10s  %10s\n", s.Name, nFiles(s.Files), size(s.SizeBytes))
+		files += s.Files
+	}
+	if len(list) == 0 {
+		fmt.Println("The stash is empty.")
+		return nil
+	}
+	if !yes {
+		fmt.Printf("[d]elete %s for good, or [c]ancel? ", nFiles(files))
+		if answer([]string{"delete", "cancel"}) != "delete" {
+			return errCancelled
+		}
+	}
+	if err := m.ClearStash(); err != nil {
+		return err
+	}
+	fmt.Printf("Deleted %s from the stash.\n", nFiles(files))
+	return nil
+}
+
+// showInfo prints what is known about a file before it is reset, so a typo is easy to see.
+func showInfo(m *r2pkg.Manager, file string) error {
+	i, err := m.Info(file)
+	if err != nil {
+		return err
+	}
+	fmt.Println(i.Path)
+	if i.OnDisk == nil {
+		fmt.Println("  on disk:  not found")
+	} else {
+		fmt.Printf("  on disk:  %s, crc32 %s\n            sha3 %s\n", size(i.OnDisk.SizeBytes), i.OnDisk.CRC32, i.SHA3)
+	}
+	if i.Owner == "" {
+		fmt.Println("  package:  none has it")
+	} else {
+		same := "different"
+		if i.OnDisk != nil && *i.OnDisk == i.Want {
+			same = "the same"
+		}
+		fmt.Printf("  package:  %s, crc32 %s, %s  [%s %s]\n", size(i.Want.SizeBytes), i.Want.CRC32, same, i.Owner, i.Version)
+	}
+	if i.DidYouMean != "" {
+		fmt.Println("  did you mean:  " + i.DidYouMean)
+	}
+	return nil
+}
+
+const maxShown = 50 // files per action, unless --verbose
+
+func showFiles(r *r2pkg.Result, verbose bool) {
+	shown := map[r2pkg.Action]int{}
+	for _, f := range r.Files {
+		if shown[f.Action]++; verbose || shown[f.Action] <= maxShown {
+			fmt.Printf("  %-7s  %s  [%s -> %s]\n", f.Action, f.Path, f.From, f.To)
+		}
+	}
+	var parts []string
+	for _, a := range []r2pkg.Action{r2pkg.Added, r2pkg.Changed, r2pkg.Deleted, r2pkg.Kept} {
+		if n := shown[a]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, a))
+			if n > maxShown && !verbose {
+				fmt.Printf("  ... and %d more %s files (--verbose lists all)\n", n-maxShown, a)
+			}
+		}
+	}
+	if updated := len(r.Files) - shown[r2pkg.Kept]; updated == 0 {
+		parts = append([]string{"0 files updated"}, parts...)
+	}
+	fmt.Println("  " + strings.Join(parts, ", "))
+}
+
+// showResult prints what a command did: packages, files, stash.
+func showResult(r *r2pkg.Result, verbose bool) {
+	name := func(v *r2pkg.Version) string {
+		if v == nil {
+			return "(none)"
+		}
+		return v.String()
+	}
+	for _, l := range r.Layers {
+		fmt.Printf("%s: %s -> %s\n", l.Name, name(l.From), name(l.To))
+	}
+	showFiles(r, verbose)
+	if r.Stashed > 0 {
+		fmt.Printf("Stashed %s in %s\n", nFiles(r.Stashed), r.Stash)
+	}
+	if n := r.IgnoredLeft; n > 0 {
+		fmt.Printf("Warning: ignored and not original, so left alone: %s. Use --ignored to include them", nFiles(n))
+		if d := r.DownloadedIgnoredLeft; d > 0 && d < n {
+			fmt.Printf(" (or --with-downloaded-ignored for the %d that a package has)", d)
+		}
+		fmt.Println(".")
+	}
+	fmt.Println("Done.")
+}
+
+func didYouMean(typed string, all []string) string {
+	if c := r2pkg.Closest(typed, all); c != "" {
+		return " (did you mean " + c + "?)"
+	}
+	return ""
+}
+
+var (
+	commands = []string{"downloadManifest", "downloadPkgManifest", "installed", "download", "downloadTree", "update",
+		"verify", "verifyTree", "verifyAll", "reset", "resetAll", "top", "pop", "delete", "clear", "clearStash", "pack", "publish"}
+	options = []string{"--dirty=ask", "--dirty=stash-unknown", "--dirty=stash-all", "--dirty=discard", "--ignored",
+		"--with-downloaded-ignored", "--yes", "--verbose", "--s3"}
+)
+
+func nFiles(n int) string {
+	if n == 1 {
+		return "1 file"
+	}
+	return fmt.Sprintf("%d files", n)
 }
 
 func size(n int64) string {

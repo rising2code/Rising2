@@ -3,7 +3,6 @@ package r2pkg
 import (
 	"cmp"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -60,16 +59,29 @@ func (r *Report) Count(s State) (n int) {
 	return n
 }
 
+// IgnoredScope says which ignored files a function also looks at.
+type IgnoredScope int
+
+const (
+	KeepIgnored       IgnoredScope = iota // none
+	DownloadedIgnored                     // those an installed package has, e.g. the settings
+	AllIgnored                            // also those the game or player made, e.g. screenshots
+)
+
 // Verify checks the files of one installed package. No network.
-func (m *Manager) Verify(name string) (*Report, error) { return m.verify([]string{name}, false) }
+func (m *Manager) Verify(name string, ig IgnoredScope) (*Report, error) {
+	return m.verify([]string{name}, false, ig)
+}
 
 // VerifyTree also checks everything the package depends on.
-func (m *Manager) VerifyTree(name string) (*Report, error) { return m.verify([]string{name}, true) }
+func (m *Manager) VerifyTree(name string, ig IgnoredScope) (*Report, error) {
+	return m.verify([]string{name}, true, ig)
+}
 
 // VerifyAll checks every package and also finds files that belong to none.
-func (m *Manager) VerifyAll() (*Report, error) { return m.verify(nil, false) }
+func (m *Manager) VerifyAll(ig IgnoredScope) (*Report, error) { return m.verify(nil, false, ig) }
 
-func (m *Manager) verify(names []string, tree bool) (*Report, error) {
+func (m *Manager) verify(names []string, tree bool, ig IgnoredScope) (*Report, error) {
 	layers, err := m.layers()
 	if err != nil {
 		return nil, err
@@ -78,7 +90,7 @@ func (m *Manager) verify(names []string, tree bool) (*Report, error) {
 	for i := 0; i < len(names); i++ { // names grows while we walk the tree
 		at := findLayer(layers, names[i])
 		if at < 0 {
-			return nil, fmt.Errorf("%s isn't installed", names[i])
+			return nil, notInstalled(layers, names[i])
 		}
 		if tree {
 			for _, d := range layers[at].DependsOn {
@@ -112,7 +124,7 @@ func (m *Manager) verify(names []string, tree bool) (*Report, error) {
 			continue
 		}
 		s := FileStatus{Path: o.file.Path, Owner: o.pkg, ClaimedBy: claims[k], State: Ignored}
-		if !ownedIgnored(layers, o) {
+		if ig != KeepIgnored || !ownedIgnored(layers, o) {
 			check = append(check, o.file)
 			toCheck = append(toCheck, len(r.Files))
 		}
@@ -123,7 +135,7 @@ func (m *Manager) verify(names []string, tree bool) (*Report, error) {
 		switch {
 		case cur == nil:
 			f.State = Missing
-		case *cur == check[i].Props:
+		case *cur == check[i].Props.Props:
 			f.State, f.SizeBytes = OK, cur.SizeBytes
 		default:
 			f.State, f.SizeBytes = Modified, cur.SizeBytes
@@ -136,7 +148,12 @@ func (m *Manager) verify(names []string, tree bool) (*Report, error) {
 		if err != nil {
 			return nil, err
 		}
-		r.Files = append(r.Files, extra...)
+		for _, f := range extra {
+			if f.State == Ignored && ig == AllIgnored {
+				f.State = Addition
+			}
+			r.Files = append(r.Files, f)
+		}
 	}
 	// Extra files in level folders can block joining a server, so they come first.
 	slices.SortStableFunc(r.Files, func(a, b FileStatus) int {

@@ -28,6 +28,8 @@ type Manager struct {
 	Warn func(msg string)
 	// Progress is called while a package downloads. Optional.
 	Progress func(pkg string, done, total int64)
+	// Changed gets what a command did, after it finished. Optional.
+	Changed func(*Result)
 }
 
 // ExeFolder is the default base folder: where the running exe is.
@@ -237,7 +239,7 @@ func (m *Manager) DownloadPkgManifest(ctx context.Context, name string, ver *Ver
 func (m *Manager) fetchLayer(ctx context.Context, x *Index, name string, ver *Version) (layer, error) {
 	p := x.Package(name)
 	if p == nil {
-		return layer{}, fmt.Errorf("there is no package called %q", name)
+		return layer{}, noSuchPackage(x, name)
 	}
 	v := p.Latest()
 	if ver != nil {

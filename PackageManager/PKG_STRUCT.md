@@ -1,6 +1,8 @@
 # Rising2 PackageManager: package structure
 
 How packages are stored, installed and published. v1 implements all of it except section 11.
+Changed after test 1: `ignore` no longer affects updates (`onlyIfNotExist` does), more is stashed, and every command
+lists what it did.
 
 ## 0. Goal
 
@@ -77,6 +79,7 @@ schemaVersion: 1
 packages:
   - name: EXES
     description: "Patched game and server, plus the original EXEs"
+    guiText: "Original Base Game"
     versions:
       - version: 1.1.0
         sha3: "<sha3 of its manifest.yaml>"
@@ -85,12 +88,15 @@ packages:
 
   - name: CUSTOM-original-textures
     description: "Original 2008 textures"
+    guiText: "Extra fun packs"
     versions:
       - version: 1.0.0
         sha3: "<sha3 of its manifest.yaml>"
 ```
 
-`latest` is the highest version number.
+* `latest` is the highest version number.
+* `description` and `guiText` are copied from the latest version's manifest, so a GUI can show the list
+  without downloading any manifest.
 
 ### Package manifest
 
@@ -99,6 +105,7 @@ schemaVersion: 1
 name: EXES
 version: 1.1.0
 description: "Patched game and server, plus the original EXEs"
+guiText: "Original Base Game"  # group in the launcher, only for display
 
 # minVersion and maxVersion are optional, and both are inclusive.
 dependsOn:
@@ -126,12 +133,12 @@ hint:
   - text: "Backup of a patched exe"
     path: "bin/win32/*.exe.bak"
 
-# Never reported as dirty, never cleaned.
+# Skipped by verify, resetAll, pop and delete. Updates don't look at it.
 ignore:
   - text: "Copies made by the launcher"
     path: "bin/win32/Rising2.exe_DUP??.exe"
 
-# Deleted on clean without asking. Only for files that break the game.
+# Deleted by resetAll. Only for files that break the game.
 remove: []
 ```
 
@@ -140,8 +147,17 @@ remove: []
 * The zip holds exactly the paths in `files`; otherwise the install is refused.
 * `files` never has wildcards. The rules may: `?` = one character, `*` = anything inside one folder,
   `**` = any folder depth.
-* **`ignore` on a file the package itself ships** means: install it if missing, then it belongs to the
-  player. Updates leave it alone; only an explicit `reset` restores it. Used for settings and logs.
+* **`onlyIfNotExist: true`** in a file's `props`: installing or updating never replaces a file that is
+  already there, edited or not. Without it, an update replaces the file like any other, and asks first if
+  the player changed it.
+* **Settings and logs need both:** `onlyIfNotExist` so updates leave them alone, and an `ignore` rule so
+  `verify` and `resetAll` do. With only `onlyIfNotExist`, a kept old file shows as `modified`.
+
+```yaml
+files:
+  - props: { crc32: "1a2b3c4d", sizeBytes: 812, onlyIfNotExist: true }
+    path: "bin/settings.n2"
+```
 
 ## 3. Local layout
 
@@ -201,6 +217,8 @@ out if something is still wrong.
 | `removable` | not owned, matches a `remove` rule | no |
 | `addition` | not owned, no rule; shown with its `hint` if there is one | no |
 
+An emptied file is `modified` like any other change.
+
 If rules disagree: an owned file is never `removable`; otherwise the highest package's rule wins, and
 within one package `ignore` beats `remove`.
 
@@ -215,38 +233,71 @@ Functions marked **S** can destroy files that no package has, so they take `onDi
 | `download(pkg, ver=latest)` | S | Download, check, extract. Fails if a dependency is missing |
 | `downloadTree(pkg, ver=latest)` | S | The same, with missing dependencies first. An installed dependency that doesn't fit moves to a version that does |
 | `update(pkg)` | S | Move to the latest version in the same layer, with any new dependencies. Files the new version dropped are removed |
-| `verify(pkg)` | | Check its files against the local manifest. No network |
-| `verifyTree(pkg)` | | `verify` for the package and its dependencies |
-| `verifyAll()` | | Every package, plus additions and files claimed by several packages. The real "clean" check |
+| `verify(pkg, ignored?)` | | Check its files against the local manifest. No network |
+| `verifyTree(pkg, ignored?)` | | `verify` for the package and its dependencies |
+| `verifyAll(ignored?)` | | Every package, plus additions and files claimed by several packages. The real "clean" check |
 | `reset(file, pkg?, ver=local\|latest)` | S | Restore one file; `pkg` defaults to the owner, `local` is the installed version |
-| `resetAll()` | S | Restore `modified` and `missing`, move additions out, delete `removable` |
-| `pop()` | S | Remove the top layer and restore what it shadowed |
-| `delete(pkg)` | S | The same for any layer. Refused if another package depends on it |
+| `resetAll(ignored?)` | S | Restore `modified` and `missing`, remove additions and `removable` |
+| `top(ignored?)` | | Show the top layer and what `pop` would do. Changes nothing |
+| `pop(ignored?)` | S | Remove the top layer and restore what it shadowed. Shows the same as `top` and always confirms |
+| `delete(pkg, ignored?)` | S | The same for any layer, without the extra confirmation. Refused if another package depends on it |
 | `clear()` | S | Delete everything in `$root` and set `layers: []`. Doesn't touch the stash |
-| `clearStash()` | | Delete all stashes |
+| `clearStash()` | | Delete all stashes. The CLI shows how many files and confirms |
 | `pack(...)`, `publish(...)` | | Publisher side, section 6 |
 
 ### Stash
 
-1. The function first works out which files would lose content that no package has: `modified` files and
-   additions it would touch, and `ignored` files (settings, screenshots) when `clear`, `delete`, `pop` or
-   an explicit `reset` hits them. For `clear()` that is every such file in `$root`.
+1. The function first works out which files would lose content that no package has: everything it is about
+   to replace or delete that is `modified`, an addition, `ignored` or `removable`.
 2. If there are any, `onDirty` decides:
 
 | `onDirty` | Result |
 |---|---|
 | `ask` (default) | **Change nothing** and return a "dirty files" error that carries the list |
-| `stash` | Move them to `stash/{date}/`, then continue |
+| `stash-unknown` | Move `modified` files and additions to `stash/{date}/`, then continue. The others are lost |
+| `stash-all` | Move all of them there, also `ignored` and `removable` |
 | `discard` | Continue; they are deleted or overwritten |
 
+The CLI shows the numbers: `[s]tash-unknown (3), stash-[a]ll (6), [d]elete (6), or [c]ancel?`, and repeats
+the answer. `stash-unknown` isn't offered when it would keep nothing.
+
 The CLI and Launcher call with `ask`, show the list, let the user pick stash, delete or cancel, and call
-again. If nothing would be lost, no question is asked, except for `clear()`, which always confirms.
+again. If nothing would be lost, no question is asked, except for `clear()` and `pop()`, which always confirm
+(`--yes` skips that, but never the question about lost files).
 
 The list comes inside the error instead of from a separate `getStashFiles()`, because it depends on the
 operation: `update(EXES)` and `clear()` affect different files.
 
 Stashes are never deleted automatically, only by `clearStash()`. A server has nobody to ask, so its
-container passes `stash` or `discard` itself.
+container passes `stash-all` or `discard` itself.
+
+### Ignored files
+
+`verify*`, `resetAll`, `top`, `pop` and `delete` leave ignored files alone, also missing ones, and say how many
+they skipped. Two options include them:
+
+| Option | Which | Example |
+|---|---|---|
+| `--with-downloaded-ignored` | those an installed package has | settings, logs |
+| `--ignored` | also those the game or player made | screenshots |
+
+`resetAll` then restores the ones a package has and removes the others. A stash question comes first, as always.
+
+### What a command says
+
+Every command that changes files lists each one with its new state and the reason, then the totals:
+
+```
+COMMON: 1.0.0 -> 1.1.0
+  deleted  bin/startup.tcl  [COMMON 1.0.0 -> (none)]
+  added    data/textures/roof.dds  [(none) -> COMMON 1.1.0]
+  kept     bin/settings.n2  [SETTINGS 1.0.0 -> onlyIfNotExist in SETTINGS 1.1.0]
+  1 added, 1 deleted, 1 kept
+```
+
+If nothing changed it says `0 files updated`. Above 50 files per kind the rest is only counted, unless
+`--verbose`. `reset` first shows the file's size, CRC32 and SHA3, or "not found" and the most similar name.
+Unknown packages, commands and options also get a "did you mean".
 
 ### pop
 
@@ -264,11 +315,13 @@ container passes `stash` or `discard` itself.
   `verifyAll` shows it and running the install again repairs it.
 * **Versions:** take the highest version that fits every `minVersion` and `maxVersion`. If none fits, or
   there is a cycle, stop and name the packages involved. An update that breaks an installed package's
-  `maxVersion` is refused.
+  `maxVersion` is refused, with a message that names both; nothing changes.
 * **`reset` with `ver=latest`** is refused when latest isn't the installed version, and points to
   `update`. Otherwise one file would be newer than its package and always show as `modified`.
 
 ## 6. Publishing
+
+Only `pack` zips. `publish` only touches `Packages.yaml` (and uploads).
 
 1. **`pack(folder, pkg, ver)`** zips the folder and writes `files.zip` and `manifest.yaml` into the local
    store: only the file list, sizes and hashes. The folder has the same structure as `$root`.
@@ -286,6 +339,7 @@ schemaVersion: 1
 name: EXES
 version: 1.1.0
 description: ""
+guiText: ""  # group in the launcher, like "Extra fun packs"
 
 # Optional, written by hand. Remove the "#" to use:
 #
@@ -298,13 +352,16 @@ description: ""
 #   - text: "Backup of a patched exe"
 #     path: "bin/win32/*.exe.bak"
 #
-# ignore:                  # never reported as dirty, never cleaned
+# ignore:                  # verify and resetAll skip these; updates don't
 #   - text: "Game settings"
 #     path: "bin/settings.n2"
 #
-# remove:                  # deleted without asking, only if it breaks the game
+# remove:                  # resetAll deletes these, only if it breaks the game
 #   - text: "Why it must go"
 #     path: "bin/bad_file.tcl"
+#
+# For a file that updates must not replace (settings, logs), add to its props below:
+#   onlyIfNotExist: true
 
 zip:
   sizeBytes: 9123456
@@ -315,8 +372,8 @@ files:
     path: "bin/win32/Rising2.exe"
 ```
 
-* Rules are **not** copied from the previous version. Forgetting `ignore` in a new `SETTINGS` version would
-  overwrite players' settings, so copy the rules over by hand.
+* Rules and `onlyIfNotExist` are **not** copied from the previous version. Forgetting `onlyIfNotExist` in a
+  new `SETTINGS` version would replace players' settings (after asking), so copy them over by hand.
 * `pack` refuses to overwrite an existing manifest, so hand-written rules aren't lost. To pack again,
   delete that version's folder.
 * A version that is already on S3 can't be replaced.
@@ -408,7 +465,7 @@ removed. The log names below are from the current EXEs; check them once with the
 # Written by hand in manifest.yaml
 description: "Default settings"
 
-# Shipped once, then they belong to the player.
+# Shipped once, then they belong to the player. Every file also has onlyIfNotExist: true.
 ignore:
   - text: "Dedicated server profiles"
     path: "bin/DedicatedServer.ini"
@@ -425,7 +482,8 @@ ignore:
 ### LOGS
 
 The zip has empty `RisingEagle.log`, `RisingEagleDS.log` and `StandAloneMessagesLog.txt`, plus an empty
-`data/screenshots/.keep`, because zips are only files here and the folder must exist.
+`data/screenshots/.keep`, because zips are only files here and the folder must exist. The logs have
+`onlyIfNotExist: true`.
 
 ```yaml
 # Written by hand in manifest.yaml
@@ -457,6 +515,7 @@ PackageManager/
   manager.go             layers, owners, dependencies
   verify.go              file states
   change.go              install, update, reset, pop, clear, stash
+  info.go                file details and "did you mean"
   s3store/               signed S3 upload, only used by the CLI
   cmd/r2pkg/             CLI
   Dockerfile             tests, then builds the Windows and Linux exe
@@ -472,3 +531,6 @@ PackageManager/
 
 `Packages.yaml` signature, lock file (two PackageManagers at once), binary deltas, adopting existing
 installs, brewing `gameserver.tcl`, patching `.exe.orig`, Launcher UI.
+
+**Open: several installs that share their lower layers.** For example two installs that differ only in the
+top layer. Today each base folder is a full install of its own, so shared textures are on disk twice.

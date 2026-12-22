@@ -6,7 +6,7 @@ HERE = Path(__file__).resolve().parent
 SOURCE, REMOTE, TARGET = HERE / "source", HERE / "remote", HERE / "target"
 EXE = "r2pkg.exe" if os.name == "nt" else "r2pkg"
 DATA = "Rising2-data/"
-STAR = "<b class=star>*</b>"
+JUDGE, NEW = "<b class=judge>[!]</b>", "<b class=new>[+]</b>"
 
 
 def fake(seed, size=2000):
@@ -82,9 +82,9 @@ class Run:
         out = tidy(r.stdout.decode("utf-8")).replace("\r\n", "\n")
         shown = " ".join(f'"{a}"' if " " in a else a for a in map(tidy, args))
         fails = []
-        asked = "[c]ancel? " in out
+        asked = "[c]ancel? " in out  # the program prints an empty line after reading the answer
         if asked:
-            out = out.replace("[c]ancel? ", f"[c]ancel? {answer or ''}\n", 1)
+            out = out.replace("[c]ancel? ", f"[c]ancel? {answer or ''}", 1)
         if asked != bool(answer):
             fails.append("it asked, but no question was expected" if asked else "it was expected to ask, but didn't")
         if r.returncode != code:
@@ -117,10 +117,15 @@ class Run:
             if content:
                 self.label(content, f"{pkg} {ver}")
 
-    def rules(self, pkg, ver, text):
-        """The author adds the manual part to a packed manifest."""
+    def rules(self, pkg, ver, text="", gui="", once=()):
+        """The author adds the manual part to a packed manifest. once: paths to mark onlyIfNotExist."""
         p = REMOTE / "pkgs" / pkg / ver / "manifest.yaml"
-        p.write_bytes(p.read_bytes() + ("\n" + text).encode())
+        t = p.read_bytes().decode()
+        for old, new in [('guiText: ""', f'guiText: "{gui}"')] * bool(gui) + [
+                (f' }}\n    path: "{o}"', f', onlyIfNotExist: true }}\n    path: "{o}"') for o in once]:
+            assert t.count(old) == 1, (pkg, ver, old)
+            t = t.replace(old, new)
+        p.write_bytes((t + ("\n" + text if text else "")).encode())
 
     # ---------- steps ----------
 
@@ -163,11 +168,15 @@ class Run:
         for f in fails:
             print("       -", f)
 
-    def notice(self, text, *files):
-        """Marks the step just run as one the reader should judge; files get the mark in the game folder's tree too."""
+    def judge(self, text, *files):
+        """Tags the last step [!]: worth the reader's judgement. files get the tag in the tree too."""
         for f in files:
             assert any(DATA + f in self.steps[-1][x]["target"] for x in ("before", "now")), f
-        self.steps[-1].update(notice=text, look={DATA + f for f in files})
+        self.steps[-1].update(judge=text, look={DATA + f for f in files})
+
+    def new(self, text):
+        """Tags the last step [+]: new, or another result than in the previous batch."""
+        self.steps[-1]["new"] = text
 
     @staticmethod
     def diff(a, b):
@@ -202,7 +211,7 @@ class Run:
                     if note:
                         text += f'  <i>{html.escape(note)}</i>'
                 if p in look:
-                    text += f"  {STAR}"
+                    text += f"  {JUDGE}"
                 line = f'{m or " "} {indent}{"└── " if end else "├── "}{text}'
                 lines.append(f'<span class="{cls[m]}">{line}</span>' if m else line)
                 if b is None:
@@ -228,9 +237,13 @@ class Run:
                 out.append(f"<details><summary>{root}/{html.escape(p)}: what changed inside</summary><pre>" + "\n".join(rows) + "</pre></details>")
         return "".join(out)
 
+    @staticmethod
+    def show_output(out):
+        return re.sub(r"(?m)^You chose .*$", r"<b class=chose>\g<0></b>", html.escape(out, quote=False)) or "(no output)"
+
     def write_html(self, file, title, intro):
         bad = sum(bool(s["fails"]) for s in self.steps)
-        nav, body, notices, chapter = [], [], [], None
+        nav, body, lists, chapter = [], [], {"judge": [], "new": []}, None
         for i, s in enumerate(self.steps, 1):
             self.origin = s["origin"]  # only versions that existed at that step
             if s["chapter"] != chapter:
@@ -238,19 +251,21 @@ class Run:
                 nav.append(f"<h3>{html.escape(chapter)}</h3>")
                 body.append(f"<h2>{html.escape(chapter)}</h2>")
             state = "bad" if s["fails"] else "good"
-            star, note = "", ""
-            if s.get("notice"):
-                star, text = STAR, html.escape(s["notice"])
-                note = f"<p class=notice>{STAR} <b>Please judge:</b> {text}</p>"
-                notices.append(f'<li>{STAR} <a href="#s{i}">Step {i}, {html.escape(s["title"])}</a><br>{text}</li>')
-            nav.append(f'<a href="#s{i}" class={state}>{i}{star}. {html.escape(s["title"])}</a>')
+            tags, note = "", ""
+            for kind, tag, label in (("judge", JUDGE, "Please judge:"), ("new", NEW, "Since the previous batch:")):
+                if s.get(kind):
+                    text = html.escape(s[kind])
+                    tags += tag + " "
+                    note += f'<p class="note {kind}-note">{tag} <b>{label}</b> {text}</p>'
+                    lists[kind].append(f'<li>{tag} <a href="#s{i}">Step {i}, {html.escape(s["title"])}</a><br>{text}</li>')
+            nav.append(f'<a href="#s{i}" class={state}>{i}. {tags}{html.escape(s["title"])}</a>')
             cmds = ""
             for r in s["results"]:
                 kind = "By hand" if r.get("hand") else "Command"
                 cmds += f'<div class=cmd><span>{kind}</span><code>{html.escape(r["cmd"])}</code></div>'
                 if r["out"] or not r.get("hand"):
                     code = f'\n<i>exit code {r["code"]}</i>' if r.get("code") else ""
-                    cmds += f'<pre class=out>{html.escape(r["out"]) or "(no output)"}{code}</pre>'
+                    cmds += f'<pre class=out>{self.show_output(r["out"])}{code}</pre>'
             trees = []
             for name in ("source", "remote", "target"):
                 d = s["diff"][name]
@@ -263,11 +278,12 @@ class Run:
                 trees.append(f'<details class=box {"open" if show else ""}><summary><b>{name}</b> · {counts}</summary>{t}</details>')
             check = "".join(f"<li>{html.escape(f)}</li>" for f in s["fails"])
             check = f"<ul class=fails>{check}</ul>" if check else ""
-            body.append(f'<section id=s{i} class={state}><h4><a href="#s{i}">{i}{star}</a> {html.escape(s["title"])}'
+            body.append(f'<section id=s{i} class={state}><h4><a href="#s{i}">{i}</a> {tags}{html.escape(s["title"])}'
                         f'<em>{"as expected" if not s["fails"] else "NOT as expected"}</em></h4>'
                         f'<p><b>Expected:</b> {html.escape(s["expect"])}</p>{note}{check}{cmds}<div class=trees>{"".join(trees)}</div>{self.text_changes(s)}</section>')
         verdict = f"{len(self.steps) - bad} of {len(self.steps)} steps went as expected" + (f", {bad} did not" if bad else "")
-        judge = f"<div class=notice><b>{STAR} Please judge these {len(notices)} steps.</b> They work as designed, but the design may surprise you. The same mark is in the menu, on the step, and on the files it is about.<ul>{''.join(notices)}</ul></div>" if notices else ""
+        boxes = "".join(f'<details open class="note {k}-note"><summary>{tag} <b>{len(lists[k])} {what}</b></summary><ul>{"".join(lists[k])}</ul></details>'
+                        for k, tag, what in (("judge", JUDGE, "important cases, please judge these"), ("new", NEW, "new or different since the previous batch")) if lists[k])
         page = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(title)}</title><style>
@@ -299,12 +315,13 @@ summary {{ cursor: pointer; font-size: 13px; color: var(--dim) }} summary b {{ c
 .key span {{ padding: 2px 8px; border-radius: 4px; margin-right: 6px }}
 section > details:not(.box) {{ margin-top: 8px }} section > details pre {{ margin-top: 4px; padding: 6px 10px; background: #f7f8fa }}
 @media (max-width: 900px) {{ nav {{ position: static; width: auto; max-height: 40vh }} main {{ margin: 0; padding: 16px }} .out {{ margin-left: 0 }} }}
-.star {{ color: #d00000; font-weight: 900; font-size: 1.25em; line-height: 1 }}
-.notice {{ background: #fff6f6; border-left: 4px solid #d00000; padding: 8px 12px }}
-.notice ul {{ list-style: none; margin: 8px 0 0; padding: 0 }} .notice li {{ margin: 8px 0 }} .notice a {{ color: inherit; font-weight: 600 }}
+.judge, .new {{ color: #fff; padding: 0 4px; border-radius: 3px; font: 700 12px/1.4 Consolas, monospace; white-space: nowrap }}
+.judge {{ background: #1557c0 }} .new {{ background: #1b7f3b }} .chose {{ color: #8fe3ff }}
+.note {{ padding: 8px 12px; margin: 10px 0; border-left: 4px solid }} .judge-note {{ background: #eef4ff; border-color: #1557c0 }} .new-note {{ background: #eefaf1; border-color: #1b7f3b }}
+.note ul {{ list-style: none; margin: 8px 0 0; padding: 0 }} .note li {{ margin: 8px 0 }} .note li a {{ color: inherit; font-weight: 600 }}
 </style></head><body><nav><b>{html.escape(title)}</b>{"".join(nav)}</nav><main>
-<h1>{html.escape(title)}</h1><p><b>{verdict}.</b></p>{intro}{judge}
-<p class=key><span class=add>+ added</span><span class=del>- deleted</span><span class=mod>~ changed</span>{STAR} please judge</p>
+<h1>{html.escape(title)}</h1><p><b>{verdict}.</b></p>{intro}{boxes}
+<p class=key><span class=add>+ added</span><span class=del>- deleted</span><span class=mod>~ changed</span>{JUDGE} please judge &nbsp; {NEW} new or different</p>
 {"".join(body)}</main></body></html>"""
         file.write_text(page, encoding="utf-8", newline="\n")
         print(verdict)

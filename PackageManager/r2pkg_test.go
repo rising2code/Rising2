@@ -170,7 +170,7 @@ func (e *env) installed(want string) {
 
 func (e *env) states(want map[string]State) {
 	e.Helper()
-	r, err := e.m.VerifyAll()
+	r, err := e.m.VerifyAll(KeepIgnored)
 	e.must(err)
 	got := map[string]State{}
 	for _, f := range r.Files {
@@ -185,7 +185,7 @@ func (e *env) states(want map[string]State) {
 
 func (e *env) clean() {
 	e.Helper()
-	r, err := e.m.VerifyAll()
+	r, err := e.m.VerifyAll(KeepIgnored)
 	e.must(err)
 	if !r.Clean() {
 		e.Fatalf("not clean: %+v", r.Dirty())
@@ -302,7 +302,7 @@ func TestLayersShadowUpdatePop(t *testing.T) {
 	e.installed("COMMON@1.0.0 EXES@1.0.0 CUSTOM@1.0.0")
 	e.clean()
 
-	r, err := e.m.Verify("COMMON")
+	r, err := e.m.Verify("COMMON", KeepIgnored)
 	e.must(err)
 	if !r.Clean() || r.Count(Shadowed) != 1 || r.Count(OK) != 1 {
 		t.Fatalf("COMMON: %+v", r.Files)
@@ -316,17 +316,25 @@ func TestLayersShadowUpdatePop(t *testing.T) {
 		exe: "MZ" + random(11, 5000), "bin/other.tcl": textLF})
 	e.clean()
 
+	// Pop always asks first, even if nothing would be lost, and Top only looks.
+	e.asks(func(d OnDirty) error { return e.m.Pop(ctx, d, KeepIgnored) })
+	top, would, err := e.m.Top(KeepIgnored)
+	e.must(err)
+	if top.Name != "CUSTOM" || would.Count(Changed) != 1 || would.Count(Deleted) != 1 {
+		t.Fatalf("top: %s, %+v", top.Name, would)
+	}
+
 	// Pop brings back the installed (updated) version from a layer that isn't the next one.
-	e.must(e.m.Pop(ctx, Ask))
+	e.must(e.m.Pop(ctx, Discard, KeepIgnored))
 	e.disk(files{dds: random(20, 5000), exe: "MZ" + random(11, 5000), "bin/other.tcl": textLF})
 	e.installed("COMMON@1.1.0 EXES@1.0.0")
 	e.clean()
 
-	e.fails(e.m.Delete(ctx, "COMMON", Ask), "EXES needs COMMON")
-	e.must(e.m.Pop(ctx, Ask))
-	e.must(e.m.Pop(ctx, Ask))
+	e.fails(e.m.Delete(ctx, "COMMON", Ask, KeepIgnored), "EXES needs COMMON")
+	e.must(e.m.Pop(ctx, Discard, KeepIgnored))
+	e.must(e.m.Pop(ctx, Discard, KeepIgnored))
 	e.disk(files{})
-	e.fails(e.m.Pop(ctx, Ask), "nothing is installed")
+	e.fails(e.m.Pop(ctx, Discard, KeepIgnored), "nothing is installed")
 }
 
 func TestFailedDownloadChangesNothing(t *testing.T) {
@@ -344,17 +352,17 @@ func TestFailedDownloadChangesNothing(t *testing.T) {
 	bad[len(bad)/2] ^= 1
 	for _, b := range [][]byte{bad, good[:len(good)-5], append(slices.Clone(good), 0)} {
 		e.must(os.WriteFile(z, b, 0o644))
-		e.fails(e.m.Pop(ctx, Ask), "sha3")
+		e.fails(e.m.Pop(ctx, Discard, KeepIgnored), "sha3")
 		e.disk(want)
 		e.installed("COMMON@1.0.0 CUSTOM@1.0.0")
 	}
 	e.must(os.Remove(z))
-	if err := e.m.Pop(ctx, Ask); !errors.Is(err, fs.ErrNotExist) {
+	if err := e.m.Pop(ctx, Discard, KeepIgnored); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)
 	}
 	e.disk(want)
 	e.must(os.WriteFile(z, good, 0o644))
-	e.must(e.m.Pop(ctx, Ask))
+	e.must(e.m.Pop(ctx, Discard, KeepIgnored))
 	e.clean()
 }
 
@@ -389,7 +397,7 @@ remove:
 
 	e.edit("bin/a.tcl", textLF)                                          // other size
 	e.edit("bin/b.bin", random(9, 100))                                  // same size, other bytes
-	e.edit("bin/c.txt", "")                                              // emptied: nothing to lose
+	e.edit("bin/c.txt", "")                                              // emptied counts as modified
 	e.must(os.Remove(e.m.onDisk(dds)))                                   // missing
 	e.edit("bin/x.bak", "backup")                                        // addition with a hint
 	e.edit("data/levels/france/eiffel/eiffel - Copy.n2", "NOB0\x00\x01") // blocks joining
@@ -398,7 +406,7 @@ remove:
 	e.states(map[string]State{"bin/a.tcl": Modified, "bin/b.bin": Modified, "bin/c.txt": Modified, dds: Missing,
 		"bin/x.bak": Addition, "data/levels/france/eiffel/eiffel - Copy.n2": Addition,
 		"bin/bad1.tcl": Removable, "RisingEagle.l00": Ignored})
-	r, err := e.m.VerifyAll()
+	r, err := e.m.VerifyAll(KeepIgnored)
 	e.must(err)
 	if !strings.HasSuffix(r.Files[0].Path, "Copy.n2") {
 		t.Errorf("extra level files should be first, got %s", r.Files[0].Path)
@@ -408,57 +416,203 @@ remove:
 	e.must(e.m.Reset(ctx, "bin/a.tcl", "P", false, Discard))
 	e.states(map[string]State{"bin/a.tcl": OK, "bin/b.bin": Modified})
 
-	all := func(d OnDirty) error { return e.m.ResetAll(ctx, d) }
-	e.asks(all, "bin/b.bin", "bin/x.bak", "data/levels/france/eiffel/eiffel - Copy.n2")
-	e.must(all(Stash))
+	all := func(d OnDirty) error { return e.m.ResetAll(ctx, d, KeepIgnored) }
+	e.asks(all, "bin/b.bin", "bin/bad1.tcl", "bin/c.txt", "bin/x.bak", "data/levels/france/eiffel/eiffel - Copy.n2")
+	e.must(all(StashAll))
 	e.clean()
 	e.disk(files{"bin/a.tcl": textCRLF, "bin/b.bin": random(1, 100), "bin/c.txt": textLF, dds: random(2, 100),
 		"RisingEagle.l00": "log"})
 	got := e.stashed()
-	if len(got) != 3 || got["bin/b.bin"] != random(9, 100) || got["bin/x.bak"] != "backup" {
+	if empty, ok := got["bin/c.txt"]; len(got) != 5 || got["bin/b.bin"] != random(9, 100) || got["bin/x.bak"] != "backup" ||
+		got["bin/bad1.tcl"] != "bad" || !ok || empty != "" {
 		t.Fatalf("stash: %q", sortedKeys(got))
 	}
 	e.must(e.m.ClearStash())
 	if len(e.stashed()) != 0 {
 		t.Fatal("stash isn't empty")
 	}
+
+	// StashUnknown keeps only changed and added files.
+	e.edit("bin/a.tcl", "mine")
+	e.edit("bin/x.txt", "extra")
+	e.edit("bin/bad1.tcl", "bad")
+	e.must(all(StashUnknown))
+	if got := e.stashed(); len(got) != 2 || got["bin/a.tcl"] != "mine" || got["bin/x.txt"] != "extra" {
+		t.Fatalf("stash: %q", sortedKeys(got))
+	}
+	if s, err := e.m.Stashes(); err != nil || len(s) != 1 || s[0].Files != 2 || s[0].SizeBytes != 9 {
+		t.Fatalf("%+v %v", s, err)
+	}
+	e.clean()
 }
 
-func TestSettingsBelongToThePlayer(t *testing.T) {
+const settingsRules = "ignore:\n  - text: \"Settings\"\n    path: \"bin/settings.n2\"\n  - text: \"Shots\"\n    path: \"shots/*\"\n"
+
+// publishOnce marks every file of the version onlyIfNotExist.
+func (e *env) publishOnce(name, v, manual string, f files) {
+	e.Helper()
+	e.pack(name, v, manual, f)
+	man := e.store.file(manifestPath(name, ver(v)))
+	b, err := os.ReadFile(man)
+	e.must(err)
+	b = bytes.ReplaceAll(b, []byte(" }\n    path:"), []byte(", onlyIfNotExist: true }\n    path:"))
+	e.must(os.WriteFile(man, b, 0o644))
+	e.must(Publish(ctx, e.store, nil, name, ver(v)))
+}
+
+func TestOnlyIfNotExist(t *testing.T) {
 	e := newEnv(t)
-	rules := "ignore:\n  - text: \"Settings\"\n    path: \"bin/settings.n2\"\n"
-	e.publish("SETTINGS", "1.0.0", rules, files{cfg: "default 1\r\n"})
-	e.publish("SETTINGS", "1.1.0", rules, files{cfg: "default 2\r\n"})
+	e.publishOnce("SETTINGS", "1.0.0", settingsRules, files{cfg: "default 1"})
+	e.publishOnce("SETTINGS", "1.1.0", settingsRules, files{cfg: "default 2"})
 	e.must(e.m.Download(ctx, "SETTINGS", pver("1.0.0"), Ask))
-	e.disk(files{cfg: "default 1\r\n"})
-	e.edit(cfg, "mine\r\n")
-	e.clean()
-	e.must(e.m.Update(ctx, "SETTINGS", Ask))
-	e.must(e.m.ResetAll(ctx, Ask))
+	var last *Result
+	e.m.Changed = func(r *Result) { last = r }
+	e.must(e.m.Update(ctx, "SETTINGS", Ask)) // even an untouched file stays
+	e.disk(files{cfg: "default 1"})
+	if last.Count(Kept) != 1 || len(last.Files) != 1 || len(last.Layers) != 1 {
+		t.Fatalf("%+v", last)
+	}
+	e.edit(cfg, "mine")
 	e.must(e.m.Download(ctx, "SETTINGS", nil, Ask))
-	e.disk(files{cfg: "mine\r\n"})
-	e.installed("SETTINGS@1.1.0")
+	e.disk(files{cfg: "mine"})
+	e.must(os.Remove(e.m.onDisk(cfg)))
+	e.must(e.m.Download(ctx, "SETTINGS", nil, Ask)) // missing: installed
+	e.disk(files{cfg: "default 2"})
 
-	// A mod that ships the file without ignoring it takes over, but asks.
-	e.publish("MOD", "1.0.0", "", files{cfg: "mod\r\n"})
-	mod := func(d OnDirty) error { return e.m.Download(ctx, "MOD", nil, d) }
-	e.asks(mod, cfg)
-	e.must(mod(Stash))
-	e.disk(files{cfg: "mod\r\n"})
-	e.must(e.m.Pop(ctx, Ask))
-	e.disk(files{cfg: "default 2\r\n"})
-
-	e.edit(cfg, "mine again")
+	e.edit(cfg, "mine")
 	reset := func(d OnDirty) error { return e.m.Reset(ctx, cfg, "", false, d) }
 	e.asks(reset, cfg)
-	e.must(reset(Discard))
-	e.disk(files{cfg: "default 2\r\n"})
+	e.must(reset(Discard)) // asked for by name
+	e.disk(files{cfg: "default 2"})
 
-	e.edit(cfg, "mine 3")
-	pop := func(d OnDirty) error { return e.m.Pop(ctx, d) }
-	e.asks(pop, cfg)
-	e.must(pop(Discard))
-	e.disk(files{})
+	// The file of a mod that leaves doesn't count as existing.
+	e.publish("MOD", "1.0.0", "", files{cfg: "mod"})
+	e.must(e.m.Download(ctx, "MOD", nil, Ask))
+	e.disk(files{cfg: "mod"})
+	e.must(e.m.Pop(ctx, Discard, KeepIgnored))
+	e.disk(files{cfg: "default 2"})
+}
+
+// Ignore is for verify, resetAll and delete. Updates replace an ignored file like any other.
+func TestUpdateReplacesIgnoredFiles(t *testing.T) {
+	e := newEnv(t)
+	for v, c := range map[string]string{"1.0.0": "one", "1.1.0": "two", "1.2.0": "three"} {
+		e.publish("P", v, settingsRules, files{cfg: c})
+	}
+	e.must(e.m.Download(ctx, "P", pver("1.0.0"), Ask))
+	e.must(e.m.Download(ctx, "P", pver("1.1.0"), Ask))
+	e.disk(files{cfg: "two"})
+	e.edit(cfg, "mine")
+	up := func(d OnDirty) error { return e.m.Update(ctx, "P", d) }
+	e.asks(up, cfg)
+	e.must(up(StashAll))
+	e.disk(files{cfg: "three"})
+	if e.stashed()[cfg] != "mine" {
+		t.Fatal("not stashed")
+	}
+}
+
+func TestIgnoredScopes(t *testing.T) {
+	const shot = "shots/1.bmp"
+	setup := func() *env {
+		e := newEnv(t)
+		e.publish("P", "1.0.0", settingsRules, files{cfg: "default", "a.txt": "a"})
+		e.must(e.m.Download(ctx, "P", nil, Ask))
+		e.edit(cfg, "mine")
+		e.edit(shot, "picture")
+		e.clean()
+		return e
+	}
+	count := func(e *env, ig IgnoredScope, want int) {
+		t.Helper()
+		if r, err := e.m.VerifyAll(ig); err != nil || len(r.Dirty()) != want {
+			t.Fatalf("scope %d: %+v %v", ig, r.Dirty(), err)
+		}
+	}
+	for _, c := range []struct {
+		ig                 IgnoredScope
+		dirty              int
+		reset, deleted     files
+		left, leftFromPkgs int
+	}{
+		{KeepIgnored, 0, files{cfg: "mine", shot: "picture", "a.txt": "a"}, files{cfg: "mine", shot: "picture"}, 2, 1},
+		{DownloadedIgnored, 1, files{cfg: "default", shot: "picture", "a.txt": "a"}, files{shot: "picture"}, 1, 0},
+		{AllIgnored, 2, files{cfg: "default", "a.txt": "a"}, files{}, 0, 0},
+	} {
+		for what, f := range map[string]func(e *env) error{
+			"reset":  func(e *env) error { return e.m.ResetAll(ctx, StashAll, c.ig) },
+			"delete": func(e *env) error { return e.m.Delete(ctx, "P", StashAll, c.ig) },
+			"pop":    func(e *env) error { return e.m.Pop(ctx, StashAll, c.ig) },
+		} {
+			e := setup()
+			count(e, c.ig, c.dirty)
+			var last *Result
+			e.m.Changed = func(r *Result) { last = r }
+			e.must(f(e))
+			if what == "reset" {
+				e.disk(c.reset)
+			} else {
+				e.disk(c.deleted)
+			}
+			if last.IgnoredLeft != c.left || last.DownloadedIgnoredLeft != c.leftFromPkgs || len(e.stashed()) != c.dirty {
+				t.Fatalf("%s, scope %d: %+v, stash %v", what, c.ig, last, e.stashed())
+			}
+		}
+	}
+
+	// A missing ignored file isn't restored either, unless asked.
+	e := setup()
+	e.must(os.Remove(e.m.onDisk(cfg)))
+	e.must(e.m.ResetAll(ctx, Ask, KeepIgnored))
+	e.disk(files{shot: "picture", "a.txt": "a"})
+	e.must(e.m.ResetAll(ctx, Ask, DownloadedIgnored))
+	e.disk(files{cfg: "default", shot: "picture", "a.txt": "a"})
+}
+
+func TestResultSaysWhy(t *testing.T) {
+	e := newEnv(t)
+	e.base()
+	e.must(e.m.Download(ctx, "COMMON", nil, Ask))
+	e.edit("bin/startup.tcl", "mine")
+	e.publish("COMMON", "1.1.0", "", files{dds: "new", "bin/startup.tcl": "new too", "add.txt": ""})
+	var last *Result
+	e.m.Changed = func(r *Result) { last = r }
+	e.must(e.m.Update(ctx, "COMMON", Discard))
+	want := []FileChange{
+		{"add.txt", Added, "(none)", "COMMON 1.1.0"},
+		{"bin/startup.tcl", Changed, "COMMON 1.0.0, changed by hand", "COMMON 1.1.0"},
+		{dds, Changed, "COMMON 1.0.0", "COMMON 1.1.0"},
+	}
+	if !slices.Equal(last.Files, want) {
+		t.Fatalf("%+v", last.Files)
+	}
+	e.must(e.m.Update(ctx, "COMMON", Ask))
+	if len(last.Files)+len(last.Layers) != 0 {
+		t.Fatalf("nothing to update, but: %+v", last)
+	}
+}
+
+func TestInfoAndTypos(t *testing.T) {
+	e := newEnv(t)
+	e.base()
+	e.must(e.m.Download(ctx, "COMMON", nil, Ask))
+	e.edit("notes.txt", "abc")
+	for typed, want := range map[string]string{"bin/startpu.tcl": "bin/startup.tcl", "startup.tcl": "bin/startup.tcl",
+		"note.txt": "notes.txt", "something/else.exe": ""} {
+		if i, err := e.m.Info(typed); err != nil || i.OnDisk != nil || i.DidYouMean != want {
+			t.Errorf("%s: %+v %v", typed, i, err)
+		}
+	}
+	i, err := e.m.Info("notes.txt")
+	e.must(err)
+	if i.Owner != "" || *i.OnDisk != (Props{"352441c2", 3}) || i.SHA3 != sha3Hex([]byte("abc")) {
+		t.Errorf("%+v", i)
+	}
+	if _, err := e.m.Info("../outside.txt"); err == nil {
+		t.Error("a path outside the game folder was accepted")
+	}
+	e.fails(e.m.Download(ctx, "EXS", nil, Ask), "did you mean EXES?")
+	e.fails(e.m.Delete(ctx, "common", Ask, KeepIgnored), "did you mean COMMON?")
 }
 
 func TestUpdateAsksBeforeOverwriting(t *testing.T) {
@@ -472,7 +626,7 @@ func TestUpdateAsksBeforeOverwriting(t *testing.T) {
 	up := func(d OnDirty) error { return e.m.Update(ctx, "P", d) }
 	e.asks(up, "a.txt", "gone.txt", "new.txt")
 	e.fails(e.m.Reset(ctx, "a.txt", "", true, Discard), "use update")
-	e.must(up(Stash))
+	e.must(up(StashAll))
 	e.disk(files{"a.txt": "two", "new.txt": "new"})
 	if s := e.stashed(); s["a.txt"] != "edited" || s["gone.txt"] != "edited too" || s["new.txt"] != "in the way" {
 		t.Fatalf("stash: %v", s)
@@ -491,7 +645,7 @@ func TestClear(t *testing.T) {
 	e.edit(cfg, "mine")
 	e.edit("data/screenshots/s0.bmp", random(4, 50))
 	e.asks(clear, cfg, "data/screenshots/s0.bmp")
-	e.must(clear(Stash))
+	e.must(clear(StashAll))
 	e.disk(files{})
 	e.installed("")
 	if entries, _ := os.ReadDir(e.m.Root()); len(entries) != 0 {
@@ -548,7 +702,7 @@ func TestReadOnlyAndCaseChange(t *testing.T) {
 	e.publish("P", "3.0.0", "", files{"Bin/a.txt": "three"})
 	e.must(e.m.Download(ctx, "P", pver("1.0.0"), Ask))
 	e.must(e.m.Download(ctx, "P", pver("2.0.0"), Ask))
-	r, err := e.m.VerifyAll()
+	r, err := e.m.VerifyAll(KeepIgnored)
 	e.must(err)
 	if !r.Clean() || len(r.Files) != 1 {
 		t.Fatalf("%+v", r.Files)
@@ -592,7 +746,7 @@ func TestDependencies(t *testing.T) {
 	e.disk(files{})
 	e.must(e.m.DownloadTree(ctx, "TOP", nil, Ask))
 	e.installed("BASE@1.10.0 MID@1.0.0 TOP@1.0.0") // 1.10 is above 1.9
-	r, err := e.m.VerifyTree("TOP")
+	r, err := e.m.VerifyTree("TOP", KeepIgnored)
 	e.must(err)
 	if !r.Clean() || len(r.Files) != 3 {
 		t.Fatalf("%+v", r.Files)
@@ -664,8 +818,26 @@ func TestPublish(t *testing.T) {
 	e.pack("NEEDS", "1.0.0", dep("LOCAL-TEST"), one("N"))
 	e.fails(Publish(ctx, e.store, remote, "NEEDS", ver("1.0.0")), "isn't published there")
 
+	e.pack("GUI", "1.0.0", "", one("G"))
+	gui := e.store.file(manifestPath("GUI", ver("1.0.0")))
+	g, err := os.ReadFile(gui)
+	e.must(err)
+	e.must(os.WriteFile(gui, bytes.Replace(g, []byte(`guiText: ""`), []byte(`guiText: "Extra fun packs"`), 1), 0o644))
+	e.must(Publish(ctx, e.store, nil, "GUI", ver("1.0.0")))
+	x, err = getIndex(ctx, e.store)
+	e.must(err)
+	if x.Package("GUI").GuiText != "Extra fun packs" {
+		t.Fatalf("guiText isn't in Packages.yaml: %+v", x.Package("GUI"))
+	}
+
 	e.pack("TYPO", "1.0.0", "ignores:\n  - path: \"x\"\n", one("T"))
 	e.fails(Publish(ctx, e.store, nil, "TYPO", ver("1.0.0")), "ignores")
+	e.pack("TYPO2", "1.0.0", "", one("T"))
+	man := e.store.file(manifestPath("TYPO2", ver("1.0.0")))
+	b, err := os.ReadFile(man)
+	e.must(err)
+	e.must(os.WriteFile(man, bytes.Replace(b, []byte(" }\n"), []byte(", onlyIfNotExists: true }\n"), 1), 0o644))
+	e.fails(Publish(ctx, e.store, nil, "TYPO2", ver("1.0.0")), "onlyIfNotExists")
 	e.pack("GREEDY", "1.0.0", "remove:\n  - path: \"**/x.txt\"\n", one("G"))
 	e.fails(Publish(ctx, e.store, nil, "GREEDY", ver("1.0.0")), "too much")
 
@@ -676,7 +848,7 @@ func TestPublish(t *testing.T) {
 }
 
 func TestZipMustMatchManifest(t *testing.T) {
-	m := &Manifest{Name: "P", Files: []File{{Props{"00000000", 0}, "ok.txt"}}}
+	m := &Manifest{Name: "P", Files: []File{{FileProps{Props: Props{"00000000", 0}}, "ok.txt"}}}
 	for name, entries := range map[string][]string{
 		"extra": {"ok.txt", "../evil.exe"}, "twice": {"ok.txt", "ok.txt"}, "missing": {}, "other": {"OK.txt"},
 	} {
@@ -730,13 +902,13 @@ func TestPathsAndRules(t *testing.T) {
 }
 
 func TestYAMLRoundTrip(t *testing.T) {
-	x := &Index{Packages: []IndexPackage{{Name: "A-1", Description: "say \"hi\" \\ שלום\t#x: y",
+	x := &Index{Packages: []IndexPackage{{Name: "A-1", GuiText: "Extra: \"fun\"", Description: "say \"hi\" \\ שלום\t#x: y",
 		Versions: []IndexVersion{{ver("1.10.0"), strings.Repeat("ab", 48)}, {ver("1.9.0"), strings.Repeat("0", 96)}}}}}
 	got, err := parseIndex(formatIndex(x))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Packages[0].Description != x.Packages[0].Description || got.Packages[0].Latest() != ver("1.10.0") {
+	if got.Packages[0].Description != x.Packages[0].Description || got.Packages[0].GuiText != x.Packages[0].GuiText || got.Packages[0].Latest() != ver("1.10.0") {
 		t.Fatalf("%+v", got)
 	}
 	if _, err := parseIndex([]byte("schemaVersion: 2\n")); err == nil || !strings.Contains(err.Error(), "newer") {
@@ -792,7 +964,7 @@ func TestBigDownloadWarns(t *testing.T) {
 	e := newEnv(t)
 	var got []string
 	e.m.Warn = func(s string) { got = append(got, s) }
-	p := File{Props{"00000000", 1}, "a"}
+	p := File{FileProps{Props: Props{"00000000", 1}}, "a"}
 	big := layer{&Manifest{Name: "BIG", Zip: ZipInfo{SizeBytes: 101 << 20}, Files: []File{p}}, nil}
 	if _, err := e.m.fetchFiles(ctx, []layer{big}, []owned{{0, "BIG", p}}); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)

@@ -64,6 +64,7 @@ type Index struct {
 type IndexPackage struct {
 	Name        string         `yaml:"name"`
 	Description string         `yaml:"description"`
+	GuiText     string         `yaml:"guiText"`  // from the latest version, so a GUI needs no manifests
 	Versions    []IndexVersion `yaml:"versions"` // newest first
 }
 
@@ -101,6 +102,7 @@ type Manifest struct {
 	Name          string       `yaml:"name"`
 	Version       Version      `yaml:"version"`
 	Description   string       `yaml:"description"`
+	GuiText       string       `yaml:"guiText"` // the group to show it under, e.g. "Extra fun packs"
 	DependsOn     []Dependency `yaml:"dependsOn"`
 	Zip           ZipInfo      `yaml:"zip"`
 	Files         []File       `yaml:"files"`
@@ -140,8 +142,14 @@ type ZipInfo struct {
 }
 
 type File struct {
-	Props Props  `yaml:"props"`
-	Path  string `yaml:"path"`
+	Props FileProps `yaml:"props"`
+	Path  string    `yaml:"path"`
+}
+
+type FileProps struct {
+	Props `yaml:",inline"`
+	// OnlyIfNotExist: installing or updating never replaces a file that is already there.
+	OnlyIfNotExist bool `yaml:"onlyIfNotExist"`
 }
 
 // Props identify the content of a file well enough to notice changes.
@@ -314,7 +322,11 @@ func formatIndex(x *Index) []byte {
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		fmt.Fprintf(&b, "  - name: %s\n    description: %s\n    versions:\n", p.Name, q(p.Description))
+		fmt.Fprintf(&b, "  - name: %s\n    description: %s\n", p.Name, q(p.Description))
+		if p.GuiText != "" {
+			fmt.Fprintf(&b, "    guiText: %s\n", q(p.GuiText))
+		}
+		b.WriteString("    versions:\n")
 		for _, v := range p.Versions {
 			fmt.Fprintf(&b, "      - version: %s\n        sha3: %q\n", v.Version, v.SHA3)
 		}
@@ -348,19 +360,22 @@ const manualPart = `
 #   - text: "Backup of a patched exe"
 #     path: "bin/win32/*.exe.bak"
 #
-# ignore:                  # never reported as dirty, never cleaned
+# ignore:                  # verify and resetAll skip these; updates don't
 #   - text: "Game settings"
 #     path: "bin/settings.n2"
 #
-# remove:                  # deleted without asking, only if it breaks the game
+# remove:                  # resetAll deletes these, only if it breaks the game
 #   - text: "Why it must go"
 #     path: "bin/bad_file.tcl"
+#
+# For a file that updates must not replace (settings, logs), add to its props below:
+#   onlyIfNotExist: true
 `
 
 // formatNewManifest writes what pack can calculate; the author adds the rest.
 func formatNewManifest(m *Manifest) []byte {
 	var b strings.Builder
-	fmt.Fprintf(&b, "schemaVersion: %d\nname: %s\nversion: %s\ndescription: \"\"\n", schemaVersion, m.Name, m.Version)
+	fmt.Fprintf(&b, "schemaVersion: %d\nname: %s\nversion: %s\ndescription: \"\"\nguiText: \"\"  # group in the launcher, like \"Extra fun packs\"\n", schemaVersion, m.Name, m.Version)
 	b.WriteString(manualPart)
 	fmt.Fprintf(&b, "\nzip:\n  sizeBytes: %d\n  sha3: %q\n", m.Zip.SizeBytes, m.Zip.SHA3)
 	b.WriteString("\n# Exact paths, relative to $root.\nfiles:\n")

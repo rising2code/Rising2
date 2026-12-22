@@ -80,7 +80,7 @@ func Pack(local DirStore, folder, name string, ver Version) (manifest string, er
 		if err != nil {
 			return "", err
 		}
-		m.Files = append(m.Files, File{props, p})
+		m.Files = append(m.Files, File{FileProps{Props: props}, p})
 	}
 	if err := z.Close(); err != nil {
 		return "", err
@@ -208,7 +208,7 @@ func addToIndex(ctx context.Context, s Store, m *Manifest, raw []byte, replace b
 	}
 	p.sortVersions()
 	if p.Latest() == m.Version {
-		p.Description = m.Description
+		p.Description, p.GuiText = m.Description, m.GuiText
 	}
 	return x, nil
 }
@@ -239,7 +239,7 @@ func checkZip(file string, m *Manifest) error {
 func checkZipList(z *zip.Reader, m *Manifest) error {
 	want := make(map[string]Props, len(m.Files))
 	for _, f := range m.Files {
-		want[f.Path] = f.Props
+		want[f.Path] = f.Props.Props
 	}
 	for _, e := range z.File {
 		p, ok := want[e.Name]

@@ -23,93 +23,179 @@ import (
 type OnDirty int
 
 const (
-	Ask     OnDirty = iota // change nothing, return a *DirtyError with the list
-	Stash                  // move them to stash/{date}/, then continue
-	Discard                // continue, they are lost
+	Ask          OnDirty = iota // change nothing, return a *DirtyError with the list
+	StashUnknown                // move changed and added files to stash/{date}/, the others are lost
+	StashAll                    // also move ignored and removable files there
+	Discard                     // they are all lost
 )
 
+// Unknown reports whether StashUnknown keeps a file in this state.
+func (s State) Unknown() bool { return s == Modified || s == Addition }
+
 // DirtyError means nothing was changed yet: show Files to the user, then call again with
-// Stash or Discard.
-type DirtyError struct{ Files []FileStatus }
+// another OnDirty. Pop and Clear always return it first, maybe with no Files.
+type DirtyError struct {
+	Files []FileStatus // would be lost
+	Plan  *Result      // everything the command would do
+}
 
 func (e *DirtyError) Error() string {
-	return fmt.Sprintf("%d changed or added files would be lost: stash or discard them", len(e.Files))
+	return fmt.Sprintf("%d files would be lost: stash or discard them", len(e.Files))
+}
+
+type Action string
+
+const (
+	Added   Action = "added"
+	Changed Action = "changed"
+	Deleted Action = "deleted"
+	Kept    Action = "kept" // the package has other content, but the file on disk stays
+)
+
+type FileChange struct {
+	Path     string
+	Action   Action
+	From, To string // package and version, or what it was instead
+}
+
+type LayerChange struct {
+	Name     string
+	From, To *Version // nil = not installed
+}
+
+// Result is what a command did, or would do.
+type Result struct {
+	Files   []FileChange
+	Layers  []LayerChange
+	Stash   string // folder, "" if nothing was stashed
+	Stashed int
+	// Ignored files that were left alone although they aren't original, and how many of
+	// those an installed package has.
+	IgnoredLeft, DownloadedIgnoredLeft int
+}
+
+func (r *Result) Count(a Action) (n int) {
+	for _, f := range r.Files {
+		if f.Action == a {
+			n++
+		}
+	}
+	return n
 }
 
 const warnDownload = 100 << 20
 
 // change describes going from one list of layers to another.
 type change struct {
-	from, to []layer
-	repair   func(o owned) bool // also restore these if they differ
-	force    string             // key of one file to restore even if ignored
-	extra    []FileStatus       // files nobody owns, to delete as well
+	from, to    []layer
+	repair      func(o owned) bool // also restore these if they differ
+	replace     bool               // even files marked onlyIfNotExist
+	leaveEdited func(o owned) bool // don't delete these if the player changed them
+	extra       []FileStatus       // files nobody owns, to delete as well
+	left        [2]int             // ignored files left alone: all, downloaded
+	confirm     bool               // with Ask, stop even if nothing would be lost
 }
+
+type plan struct {
+	writes  []owned
+	deletes []string
+	lose    []FileStatus
+	res     *Result
+}
+
+const nowhere = "(none)"
+
+func (l layer) label() string { return l.Name + " " + l.Version.String() }
 
 func isNotDir(err error) bool { return errors.Is(err, syscall.ENOTDIR) }
 
-func (m *Manager) apply(ctx context.Context, c change, dirty OnDirty) error {
+func (m *Manager) plan(c change) (*plan, error) {
 	was, err := owners(c.from)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	now, err := owners(c.to)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// Content that some package has isn't lost when it is overwritten.
 	known := map[string][]Props{}
 	for _, l := range slices.Concat(c.from, c.to) {
 		for _, f := range l.Files {
-			known[key(f.Path)] = append(known[key(f.Path)], f.Props)
+			known[key(f.Path)] = append(known[key(f.Path)], f.Props.Props)
 		}
 	}
-	var (
-		writes  []owned
-		deletes []string
-		lose    []FileStatus
-	)
-	losing := func(p, owner string, cur Props) {
-		if cur.SizeBytes == 0 || slices.Contains(known[key(p)], cur) {
+	p := &plan{res: &Result{Layers: layerChanges(c.from, c.to)}}
+	note := func(path string, a Action, from, to string) {
+		p.res.Files = append(p.res.Files, FileChange{path, a, from, to})
+	}
+	// origin says where the content on disk came from.
+	origin := func(o owned, had bool, cur *Props) string {
+		switch {
+		case !had && cur == nil:
+			return nowhere
+		case !had:
+			return "not from a package"
+		case cur == nil:
+			return c.from[o.at].label() + ", missing"
+		case *cur != o.file.Props.Props:
+			return c.from[o.at].label() + ", changed by hand"
+		}
+		return c.from[o.at].label()
+	}
+	losing := func(path string, o owned, had bool, cur Props) {
+		if slices.Contains(known[key(path)], cur) {
 			return
 		}
-		state := Modified
-		if owner == "" {
-			state = Addition
+		s := FileStatus{Path: path, State: Modified, Owner: o.pkg, SizeBytes: cur.SizeBytes}
+		if had {
+			if ownedIgnored(c.from, o) {
+				s.State = Ignored
+			}
+		} else {
+			s.State = unownedState(c.from, path)
 		}
-		lose = append(lose, FileStatus{Path: p, State: state, Owner: owner, SizeBytes: cur.SizeBytes})
+		p.lose = append(p.lose, s)
 	}
 
 	for _, k := range sortedKeys(now) {
 		n := now[k]
 		o, had := was[k]
-		if had && o.pkg == n.pkg && o.file == n.file && k != c.force && (c.repair == nil || !c.repair(n)) {
+		if had && o.pkg == n.pkg && o.file.Path == n.file.Path && o.file.Props.Props == n.file.Props.Props &&
+			(c.repair == nil || !c.repair(n)) {
 			continue
 		}
 		cur, err := m.diskProps(n.file.Path, nil)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if had && !samePathOnDisk(o.file.Path, n.file.Path) { // only upper/lower case changed
 			old, err := m.diskProps(o.file.Path, nil)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if old != nil {
-				losing(o.file.Path, o.pkg, *old)
-				deletes = append(deletes, o.file.Path)
+				losing(o.file.Path, o, true, *old)
+				p.deletes = append(p.deletes, o.file.Path)
+				note(o.file.Path, Deleted, origin(o, true, old), nowhere)
 			}
 		}
+		action := Added
 		if cur != nil {
-			if *cur == n.file.Props {
+			if *cur == n.file.Props.Props {
 				continue
 			}
-			if k != c.force && ownedIgnored(c.to, n) && !(had && o.pkg != n.pkg && *cur == o.file.Props) {
-				continue // it's the player's now
+			// The untouched file of a package that leaves goes with it, so it doesn't count as existing.
+			leaves := had && findLayer(c.to, o.pkg) < 0 && *cur == o.file.Props.Props
+			if n.file.Props.OnlyIfNotExist && !c.replace && !leaves {
+				note(n.file.Path, Kept, origin(o, had, cur), "onlyIfNotExist in "+c.to[n.at].label())
+				continue
 			}
-			losing(n.file.Path, o.pkg, *cur)
+			losing(n.file.Path, o, had, *cur)
+			action = Changed
 		}
-		writes = append(writes, n)
+		p.writes = append(p.writes, n)
+		note(n.file.Path, action, origin(o, had, cur), c.to[n.at].label())
 	}
 	for _, k := range sortedKeys(was) {
 		if _, still := now[k]; still {
@@ -118,26 +204,81 @@ func (m *Manager) apply(ctx context.Context, c change, dirty OnDirty) error {
 		o := was[k]
 		cur, err := m.diskProps(o.file.Path, nil)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if cur == nil {
 			continue
 		}
-		if ignore, _ := ruleFor(c.to, 0, o.file.Path); ignore && !slices.Contains(known[k], *cur) {
-			continue
+		if !slices.Contains(known[k], *cur) {
+			if ignore, _ := ruleFor(c.to, 0, o.file.Path); ignore {
+				note(o.file.Path, Kept, origin(o, true, cur), "ignored")
+				continue
+			}
+			if c.leaveEdited != nil && c.leaveEdited(o) {
+				c.left[0]++
+				c.left[1]++
+				note(o.file.Path, Kept, origin(o, true, cur), "ignored")
+				continue
+			}
 		}
-		losing(o.file.Path, o.pkg, *cur)
-		deletes = append(deletes, o.file.Path)
+		losing(o.file.Path, o, true, *cur)
+		p.deletes = append(p.deletes, o.file.Path)
+		note(o.file.Path, Deleted, origin(o, true, cur), nowhere)
 	}
 	for _, f := range c.extra {
-		if f.State != Removable && f.SizeBytes > 0 {
-			lose = append(lose, f)
+		p.lose = append(p.lose, f)
+		p.deletes = append(p.deletes, f.Path)
+		from := "not from a package"
+		if f.State != Addition {
+			from += ", " + string(f.State)
 		}
-		deletes = append(deletes, f.Path)
+		note(f.Path, Deleted, from, nowhere)
 	}
-	if len(lose) > 0 && dirty == Ask {
-		return &DirtyError{lose}
+	slices.SortStableFunc(p.res.Files, func(a, b FileChange) int { return strings.Compare(key(a.Path), key(b.Path)) })
+	p.res.IgnoredLeft, p.res.DownloadedIgnoredLeft = c.left[0], c.left[1]
+	return p, nil
+}
+
+func layerChanges(from, to []layer) (out []LayerChange) {
+	for _, l := range from {
+		if at := findLayer(to, l.Name); at < 0 {
+			out = append(out, LayerChange{l.Name, &l.Version, nil})
+		} else if to[at].Version != l.Version {
+			out = append(out, LayerChange{l.Name, &l.Version, &to[at].Version})
+		}
 	}
+	for _, l := range to {
+		if findLayer(from, l.Name) < 0 {
+			out = append(out, LayerChange{l.Name, nil, &l.Version})
+		}
+	}
+	return out
+}
+
+func unownedState(layers []layer, p string) State {
+	if ignore, remove := ruleFor(layers, 0, p); ignore {
+		return Ignored
+	} else if remove {
+		return Removable
+	}
+	return Addition
+}
+
+func (m *Manager) done(r *Result) {
+	if m.Changed != nil {
+		m.Changed(r)
+	}
+}
+
+func (m *Manager) apply(ctx context.Context, c change, dirty OnDirty) error {
+	p, err := m.plan(c)
+	if err != nil {
+		return err
+	}
+	if dirty == Ask && (len(p.lose) > 0 || c.confirm) {
+		return &DirtyError{p.lose, p.res}
+	}
+	writes, deletes := p.writes, p.deletes
 
 	if err := m.checkFree(writes, deletes); err != nil {
 		return err
@@ -152,10 +293,8 @@ func (m *Manager) apply(ctx context.Context, c change, dirty OnDirty) error {
 		return err
 	}
 	err = func() error {
-		if dirty == Stash {
-			if err := m.stash(lose); err != nil {
-				return err
-			}
+		if err := m.stash(p.lose, dirty, p.res); err != nil {
+			return err
 		}
 		for _, p := range deletes {
 			if err := m.deleteFile(p); err != nil {
@@ -176,6 +315,7 @@ func (m *Manager) apply(ctx context.Context, c change, dirty OnDirty) error {
 	if err != nil {
 		return fmt.Errorf("stopped in the middle, run the same command again to finish: %w", err)
 	}
+	m.done(p.res)
 	return nil
 }
 
@@ -261,7 +401,11 @@ func (m *Manager) deleteFile(p string) error {
 	return nil
 }
 
-func (m *Manager) stash(files []FileStatus) error {
+// stash moves the files that dirty wants to keep.
+func (m *Manager) stash(files []FileStatus, dirty OnDirty, res *Result) error {
+	files = slices.DeleteFunc(slices.Clone(files), func(f FileStatus) bool {
+		return dirty != StashAll && !(dirty == StashUnknown && f.State.Unknown())
+	})
 	if len(files) == 0 {
 		return nil
 	}
@@ -280,6 +424,7 @@ func (m *Manager) stash(files []FileStatus) error {
 		}
 		dir = base + "_" + strconv.Itoa(i)
 	}
+	res.Stash, res.Stashed = dir, len(files)
 	for _, f := range files {
 		dst := filepath.Join(dir, filepath.FromSlash(f.Path))
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
@@ -437,15 +582,16 @@ func (m *Manager) Update(ctx context.Context, name string, d OnDirty) error {
 	}
 	at := findLayer(layers, name)
 	if at < 0 {
-		return fmt.Errorf("%s isn't installed", name)
+		return notInstalled(layers, name)
 	}
 	x, err := m.DownloadManifest(ctx)
 	if err != nil {
 		return err
 	}
 	if p := x.Package(name); p == nil {
-		return fmt.Errorf("there is no package called %q", name)
+		return noSuchPackage(x, name)
 	} else if p.Latest().Compare(layers[at].Version) <= 0 {
+		m.done(&Result{})
 		return nil
 	}
 	return m.install(ctx, name, nil, true, d)
@@ -477,7 +623,7 @@ func (m *Manager) Reset(ctx context.Context, file, pkg string, latest bool, d On
 	k := key(strings.ReplaceAll(file, `\`, "/"))
 	o, ok := own[k]
 	if !ok {
-		return fmt.Errorf("no installed package has %s", file)
+		return fmt.Errorf("can't reset %s: no installed package has it", file)
 	}
 	if pkg != "" && pkg != o.pkg {
 		return fmt.Errorf("%s belongs to %s, which is above %s", file, o.pkg, pkg)
@@ -492,12 +638,12 @@ func (m *Manager) Reset(ctx context.Context, file, pkg string, latest bool, d On
 				o.pkg, layers[o.at].Version, p.Latest())
 		}
 	}
-	return m.apply(ctx, change{from: layers, to: layers, force: k}, d)
+	return m.apply(ctx, change{from: layers, to: layers, replace: true, repair: func(o owned) bool { return key(o.file.Path) == k }}, d)
 }
 
-// ResetAll restores every changed or missing file and moves out files nobody owns.
-// Ignored files stay.
-func (m *Manager) ResetAll(ctx context.Context, d OnDirty) error {
+// ResetAll restores every changed or missing file and removes files nobody owns. Ignored
+// files stay, unless ig includes them: then those a package has are restored, the others removed.
+func (m *Manager) ResetAll(ctx context.Context, d OnDirty, ig IgnoredScope) error {
 	layers, err := m.layers()
 	if err != nil {
 		return err
@@ -506,42 +652,116 @@ func (m *Manager) ResetAll(ctx context.Context, d OnDirty) error {
 	if err != nil {
 		return err
 	}
+	c := change{from: layers, to: layers, replace: true}
+	c.repair = func(o owned) bool { return ig != KeepIgnored || !ownedIgnored(layers, o) }
+	for _, o := range own {
+		if c.repair(o) {
+			continue
+		}
+		cur, err := m.diskProps(o.file.Path, nil)
+		if err != nil {
+			return err
+		}
+		if cur == nil || *cur != o.file.Props.Props {
+			c.left[0]++
+			c.left[1]++
+		}
+	}
 	extra, err := m.unowned(layers, own)
 	if err != nil {
 		return err
 	}
-	extra = slices.DeleteFunc(extra, func(f FileStatus) bool { return f.State == Ignored })
-	return m.apply(ctx, change{from: layers, to: layers, extra: extra, repair: func(owned) bool { return true }}, d)
+	for _, f := range extra {
+		if f.State == Ignored && ig != AllIgnored {
+			c.left[0]++
+		} else {
+			c.extra = append(c.extra, f)
+		}
+	}
+	return m.apply(ctx, c, d)
 }
 
-// Pop removes the top layer and restores what it shadowed.
-func (m *Manager) Pop(ctx context.Context, d OnDirty) error {
-	layers, err := m.layers()
+// Pop removes the top layer and restores what it shadowed. With Ask it always returns a
+// *DirtyError, so the user sees which layer it is and confirms.
+func (m *Manager) Pop(ctx context.Context, d OnDirty, ig IgnoredScope) error {
+	c, err := m.popChange(ig)
 	if err != nil {
 		return err
+	}
+	return m.apply(ctx, c, d)
+}
+
+func (m *Manager) popChange(ig IgnoredScope) (change, error) {
+	layers, err := m.layers()
+	if err != nil {
+		return change{}, err
 	}
 	if len(layers) == 0 {
-		return errors.New("nothing is installed")
+		return change{}, errors.New("nothing is installed")
 	}
-	return m.Delete(ctx, layers[len(layers)-1].Name, d)
+	c, err := m.deleteChange(layers, layers[len(layers)-1].Name, ig)
+	c.confirm = true
+	return c, err
 }
 
-// Delete removes a package from any layer. Refused while another package needs it.
-func (m *Manager) Delete(ctx context.Context, name string, d OnDirty) error {
+// Top returns the top layer and what Pop would do. It changes nothing.
+func (m *Manager) Top(ig IgnoredScope) (*Manifest, *Result, error) {
+	c, err := m.popChange(ig)
+	if err != nil {
+		return nil, nil, err
+	}
+	p, err := m.plan(c)
+	if err != nil {
+		return nil, nil, err
+	}
+	return c.from[len(c.from)-1].Manifest, p.res, nil
+}
+
+// Delete removes a package from any layer. Refused while another package needs it. Ignored
+// files the player changed or made stay, unless ig includes them.
+func (m *Manager) Delete(ctx context.Context, name string, d OnDirty, ig IgnoredScope) error {
 	layers, err := m.layers()
 	if err != nil {
 		return err
 	}
+	c, err := m.deleteChange(layers, name, ig)
+	if err != nil {
+		return err
+	}
+	return m.apply(ctx, c, d)
+}
+
+func (m *Manager) deleteChange(layers []layer, name string, ig IgnoredScope) (change, error) {
 	at := findLayer(layers, name)
 	if at < 0 {
-		return fmt.Errorf("%s isn't installed", name)
+		return change{}, notInstalled(layers, name)
 	}
 	for _, l := range layers {
 		if dependsOn(l, name) {
-			return fmt.Errorf("%s needs %s, remove it first", l.Name, name)
+			return change{}, fmt.Errorf("%s needs %s, remove it first", l.Name, name)
 		}
 	}
-	return m.apply(ctx, change{from: layers, to: slices.Delete(slices.Clone(layers), at, at+1)}, d)
+	c := change{from: layers, to: slices.Delete(slices.Clone(layers), at, at+1)}
+	c.leaveEdited = func(o owned) bool { return ig == KeepIgnored && ownedIgnored(layers, o) }
+	own, err := owners(layers)
+	if err != nil {
+		return change{}, err
+	}
+	extra, err := m.unowned(layers, own)
+	if err != nil {
+		return change{}, err
+	}
+	for _, f := range extra { // files that only this package's rules ignored
+		if f.State != Ignored || unownedState(c.to, f.Path) == Ignored {
+			continue
+		}
+		if ig == AllIgnored {
+			c.extra = append(c.extra, f)
+		} else {
+			c.left[0]++
+		}
+	}
+	return c, nil
 }
 
 // Clear deletes everything in $root and forgets all layers. With Ask it always returns a
@@ -558,23 +778,27 @@ func (m *Manager) Clear(d OnDirty) error {
 	}
 	var lose []FileStatus
 	var all []string
+	res := &Result{Layers: layerChanges(layers, nil)}
 	if err := m.walk(func(p string, size int64) {
 		all = append(all, p)
-		if size > 0 {
-			lose = append(lose, FileStatus{Path: p, SizeBytes: size})
-		}
+		lose = append(lose, FileStatus{Path: p, SizeBytes: size})
 	}); err != nil {
 		return err
 	}
 	keep := lose[:0]
 	for _, f := range lose {
 		o, ok := own[key(f.Path)]
+		from := "not from a package"
+		if ok {
+			from = layers[o.at].label()
+		}
+		res.Files = append(res.Files, FileChange{f.Path, Deleted, from, nowhere})
 		if ok {
 			cur, err := m.diskProps(f.Path, &o.file.Props.SizeBytes)
 			if err != nil {
 				return err
 			}
-			if cur != nil && *cur == o.file.Props {
+			if cur != nil && *cur == o.file.Props.Props {
 				continue
 			}
 			f.Owner, f.State = o.pkg, Modified
@@ -582,27 +806,20 @@ func (m *Manager) Clear(d OnDirty) error {
 				f.State = Ignored
 			}
 		} else {
-			f.State, f.Hint = Addition, hintFor(layers, f.Path)
-			if ignore, remove := ruleFor(layers, 0, f.Path); ignore {
-				f.State = Ignored
-			} else if remove {
-				continue
-			}
+			f.State, f.Hint = unownedState(layers, f.Path), hintFor(layers, f.Path)
 		}
 		keep = append(keep, f)
 	}
 	if d == Ask {
-		return &DirtyError{keep}
+		return &DirtyError{keep, res}
 	}
 	for _, p := range all {
 		if err := checkUnlocked(m.onDisk(p)); err != nil {
 			return err
 		}
 	}
-	if d == Stash {
-		if err := m.stash(keep); err != nil {
-			return err
-		}
+	if err := m.stash(keep, d, res); err != nil {
+		return err
 	}
 	entries, err := os.ReadDir(m.Root())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -613,8 +830,51 @@ func (m *Manager) Clear(d OnDirty) error {
 			return err
 		}
 	}
-	return m.saveInstalled(nil)
+	if err := m.saveInstalled(nil); err != nil {
+		return err
+	}
+	m.done(res)
+	return nil
 }
 
-// ClearStash deletes all stashes.
+// StashFolder is one stash, named after the date it was made.
+type StashFolder struct {
+	Name      string
+	Files     int
+	SizeBytes int64
+}
+
+// Stashes lists the stashes, oldest first.
+func (m *Manager) Stashes() ([]StashFolder, error) {
+	base := filepath.Join(m.Base, stashName)
+	entries, err := os.ReadDir(base)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []StashFolder
+	for _, e := range entries {
+		s := StashFolder{Name: e.Name()}
+		err := filepath.WalkDir(filepath.Join(base, e.Name()), func(_ string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			info, err := d.Info()
+			if err == nil {
+				s.Files++
+				s.SizeBytes += info.Size()
+			}
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// ClearStash deletes all stashes. It doesn't ask: show Stashes to the user first.
 func (m *Manager) ClearStash() error { return os.RemoveAll(filepath.Join(m.Base, stashName)) }

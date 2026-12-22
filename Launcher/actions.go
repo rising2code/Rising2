@@ -18,13 +18,20 @@ import (
 	"time"
 )
 
-// Version is "v1.2.0 (ef7cbc3)" when built on a git tag, else the short commit
-// ("ef7cbc3", "+dirty" for uncommitted changes). Go stamps both into the exe.
+// stamp is the `git describe` text that build.ps1 passes in (-ldflags "-X main.stamp=...").
+var stamp string
+
+// Version is the stamp: "v1.2.0" on a git tag, "v1.2.0-3-gef7cbc3" after one, else the short
+// commit ("ef7cbc3"), plus "+dirty" for uncommitted changes. Without a stamp it falls back to
+// what Go itself reads from git, or "dev".
 var Version = buildVersion()
 
 var pseudoVersion = regexp.MustCompile(`\d{14}-[0-9a-f]{12}`)
 
 func buildVersion() string {
+	if stamp != "" {
+		return stamp
+	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return "dev"

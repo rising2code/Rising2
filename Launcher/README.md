@@ -34,15 +34,16 @@ shows a single UAC prompt, and the temp job files are deleted afterwards.
 
 Needs only Docker:
 
-```bash
-docker build --output dist .
+```powershell
+.\build.ps1
 ```
 
 This runs the tests and writes `dist/Rising2_Launcher.exe` (~7 MB, no installer, no runtime to ship).
 
-**Version:** Go has no version file (like `package.json`), so the version comes from git and Go stamps it
-into the exe: the short commit hash (`ef7cbc3`, plus `+dirty` if there were uncommitted changes), or
-`v0.2.0 (ef7cbc3)` when the commit has a tag (`git tag v0.2.0`).
+**Version:** Go has no version file (like `package.json`), so `build.ps1` takes the version from git
+(`git describe`) and stamps it into the exe: the short commit hash (`ef7cbc3`), `v0.2.0` when the commit has a
+tag (`git tag v0.2.0`), or `v0.2.0-3-gef7cbc3` for 3 commits after it. `+dirty` is added if the repo had
+uncommitted changes. A plain `docker build --output dist .` also works, but the app then shows `dev`.
 
 ## Working on the UI
 

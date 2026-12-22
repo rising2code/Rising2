@@ -170,10 +170,30 @@ a.pill:hover { text-decoration: underline; }
 /* ---------- Desktop + XP taskbar ---------- */
 .desk { flex: 1; min-height: 0; position: relative; display: flex; }
 .desktop { position: absolute; inset: 0; background: #3a6ea5 url("bg.webp") center / cover no-repeat; }
-.app { position: relative; flex: 1; background: var(--face);
-  transform-origin: var(--task-x, 60px) calc(100% + 110px); transition: transform .32s var(--ease), opacity .28s; }
+.app { position: absolute; inset: 0; background: var(--face);
+  transform-origin: var(--task-x, 60px) calc(100% + 110px); transition: transform .32s var(--ease), opacity .28s, visibility .32s; }
 [dir=rtl] .app { --task-x: calc(100% - 60px); }
-.app.minimized { transform: scale(.08); opacity: 0; pointer-events: none; }
+.app.minimized { transform: scale(.08); opacity: 0; visibility: hidden; pointer-events: none; }
+/* Desktop icons: under the apps, so they show when the current app is minimized. */
+.icons { position: absolute; inset: 0; padding: 12px; zoom: var(--zoom, 1); user-select: none;
+  display: flex; flex-flow: column wrap; align-content: flex-start; gap: 10px; }
+.icon { width: 84px; padding: 4px 2px; border: 0; background: none; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; font: 11px Tahoma, sans-serif; color: #fff; }
+.icon-pic { font-size: 32px; line-height: 38px; filter: drop-shadow(1px 2px 2px #0008); }
+.icon-name { padding: 1px 4px; text-align: center; text-shadow: 1px 1px 2px #000; border: 1px solid transparent; }
+.icon:hover .icon-pic { filter: drop-shadow(1px 2px 2px #0008) brightness(1.15); }
+.icon.selected .icon-name { background: #316ac5; border: 1px dotted #ffffffa0; text-shadow: none; }
+.icon:focus { outline: none; }
+.icon:focus-visible .icon-name { border: 1px dotted #fff; }
+/* Sample apps */
+.demo { flex: 1; min-width: 0; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.xplist { width: 100%; border-collapse: collapse; }
+.xplist th { font-weight: normal; text-align: start; padding: 3px 8px; border: 1px solid #d6d2c2;
+  border-block-end: 2px solid #cbc7b8; background: linear-gradient(#fff, #ebeadb); }
+.xplist td { padding: 4px 8px; }
+.xplist tr:hover td { background: #316ac5; color: #fff; }
+.sunken.list { padding: 0; }
+#notes { font-size: 12px; }
 
 .taskbar { flex: none; height: 30px; display: flex; align-items: stretch; user-select: none;
   background: linear-gradient(180deg, #3168d5 0%, #4993e6 6%, #2157d7 12%, #2663e0 90%, #1941a5 100%);

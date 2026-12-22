@@ -29,8 +29,9 @@
 
   <div class="desk">
   <div class="desktop" aria-hidden="true"></div>
+  <div class="icons" id="icons"></div> <!-- filled from APPS in app.js -->
 
-  <!-- RE_Utils "app": every tool lives here. More apps = more task buttons. -->
+  <!-- RE_Utils "app": every tool lives here. More apps = more .app panels + a line in APPS (app.js). -->
   <div class="body app" id="app-reutils">
     <nav class="taskpane">
       <div class="pane-group">
@@ -122,14 +123,53 @@
     </main>
   </div>
 
+  <!-- SAMPLE apps with made-up data: placeholders until the real ones exist. -->
+  <div class="body app minimized" id="app-packages">
+    <main class="demo">
+      <h1 data-i18n="sample.packages"></h1>
+      <p class="hint" data-i18n="sample.sample"></p>
+      <div class="sunken list"><table class="xplist">
+        <thead><tr><th data-i18n="sample.name"></th><th data-i18n="sample.version"></th><th data-i18n="sample.size"></th></tr></thead>
+        <tbody>
+          <tr><td>Example map pack</td><td>1.2.0</td><td>48 MB</td></tr>
+          <tr><td>Example sound pack</td><td>0.9.1</td><td>12 MB</td></tr>
+          <tr><td>Example skin pack</td><td>2.0.0</td><td>31 MB</td></tr>
+        </tbody></table></div>
+      <div class="row"><button class="btn primary" data-i18n="sample.install"></button></div>
+    </main>
+  </div>
+
+  <div class="body app minimized" id="app-servers">
+    <main class="demo">
+      <h1 data-i18n="sample.servers"></h1>
+      <p class="hint" data-i18n="sample.sample"></p>
+      <div class="sunken list"><table class="xplist">
+        <thead><tr><th data-i18n="sample.name"></th><th data-i18n="sample.map"></th><th data-i18n="sample.players"></th></tr></thead>
+        <tbody>
+          <tr><td>Example server 1</td><td>Example map A</td><td><bdi dir="ltr">12 / 32</bdi></td></tr>
+          <tr><td>Example server 2</td><td>Example map B</td><td><bdi dir="ltr">3 / 16</bdi></td></tr>
+        </tbody></table></div>
+      <div class="row"><button class="btn primary" data-i18n="sample.join"></button></div>
+    </main>
+  </div>
+
+  <div class="body app minimized" id="app-notepad">
+    <main class="demo">
+      <h1 data-i18n="sample.notepad"></h1>
+      <p class="hint" data-i18n="sample.notesHint"></p>
+      <textarea id="notes" spellcheck="false" dir="auto"></textarea>
+    </main>
+  </div>
+
   </div>
 
   <footer class="console" id="console" aria-live="polite"></footer>
 
   <footer class="taskbar">
     <div class="tasks">
-      <button class="task active" data-app="app-reutils" data-i18n-title="task.reutils">
-        <span class="task-ico" aria-hidden="true">🛡️</span><span dir="ltr">RE_Utils</span>
+      <!-- One button: it shows the current app (setApp in app.js). -->
+      <button class="task" id="task">
+        <span class="task-ico" aria-hidden="true"></span><span class="task-name"></span>
       </button>
     </div>
     <div class="tray">

@@ -228,13 +228,32 @@ document.addEventListener("pointerdown", (e) => {
 })();
 
 // ---------- Taskbar ----------
-// Each task button owns one "app" panel. Like XP: clicking the active one minimizes it,
-// clicking it again restores it.
-$$(".task").forEach((btn) => (btn.onclick = () => {
-  const app = document.getElementById(btn.dataset.app);
-  const minimized = app.classList.toggle("minimized");
-  btn.classList.toggle("active", !minimized);
-}));
+// One app at a time. A desktop icon makes its app the current one; the task button
+// minimizes and restores whichever app is current. Minimized apps keep their state.
+const APPS = [
+  { id: "app-reutils", ico: "🛡️", name: "task.reutils" },
+  { id: "app-packages", ico: "📦", name: "sample.packages" },
+  { id: "app-servers", ico: "🌐", name: "sample.servers" },
+  { id: "app-notepad", ico: "📝", name: "sample.notepad" },
+];
+const task = $("#task");
+$("#icons").innerHTML = APPS.map((a) => `<button class="icon" data-open="${a.id}">
+  <span class="icon-pic" aria-hidden="true">${a.ico}</span><span class="icon-name" data-i18n="${a.name}">${t(a.name)}</span></button>`).join("");
+
+function setApp(id, open = true) {
+  const cur = APPS.find((a) => a.id === id);
+  $$(".app").forEach((el) => el.classList.toggle("minimized", !(open && el.id === id)));
+  $$(".icon").forEach((el) => el.classList.toggle("selected", el.dataset.open === id));
+  task.dataset.app = id;
+  task.classList.toggle("active", open);
+  task.querySelector(".task-ico").textContent = cur.ico;
+  const name = task.querySelector(".task-name");
+  name.dataset.i18n = task.dataset.i18nTitle = cur.name; // so a language change updates it too
+  name.textContent = task.title = t(cur.name);
+}
+$$(".icon").forEach((b) => (b.onclick = () => setApp(b.dataset.open)));
+task.onclick = () => setApp(task.dataset.app, !task.classList.contains("active"));
+setApp("app-reutils");
 
 // Tray: network status and a clock stuck in November 2007 (time is real).
 function syncOnline() {

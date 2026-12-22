@@ -42,6 +42,11 @@ const I18N = {
     "links.updated": "הקישורים עודכנו.", "links.fallback": "אין חיבור, מוצגים הקישורים המובנים ({err})",
 
     "task.reutils": "RE_Utils",
+    "sample.packages": "חבילות", "sample.servers": "שרתים", "sample.notepad": "פנקס רשימות",
+    "sample.sample": "אפליקציה לדוגמה עם נתונים מומצאים. הכפתורים לא עושים דבר.",
+    "sample.name": "שם", "sample.version": "גרסה", "sample.size": "גודל", "sample.map": "מפה", "sample.players": "שחקנים",
+    "sample.install": "התקן", "sample.join": "הצטרף",
+    "sample.notesHint": "הקלד משהו, עבור לאפליקציה אחרת וחזור: הטקסט נשאר.",
     "net.on": "חיבור מקומי\nמחובר", "net.off": "חיבור מקומי\nכבל הרשת מנותק",
     "con.boot": "RISING2 LAUNCHER // מאתחל", "con.ready": "WebView2 {v} תקין · hosts: {path}",
     "con.zoom": "גודל טקסט {pct}%", "con.lang": "השפה הוחלפה לעברית", "con.bootFail": "האתחול נכשל: {err}",
@@ -94,6 +99,11 @@ const I18N = {
     "links.updated": "Links updated.", "links.fallback": "Offline, showing built-in links ({err})",
 
     "task.reutils": "RE_Utils",
+    "sample.packages": "Packages", "sample.servers": "Servers", "sample.notepad": "Notepad",
+    "sample.sample": "Sample app with made-up data. The buttons do nothing.",
+    "sample.name": "Name", "sample.version": "Version", "sample.size": "Size", "sample.map": "Map", "sample.players": "Players",
+    "sample.install": "Install", "sample.join": "Join",
+    "sample.notesHint": "Type something, switch to another app and come back: the text stays.",
     "net.on": "Local Area Connection\nConnected", "net.off": "Local Area Connection\nA network cable is unplugged",
     "con.boot": "RISING2 LAUNCHER // booting", "con.ready": "WebView2 {v} OK · hosts: {path}",
     "con.zoom": "Text size {pct}%", "con.lang": "Language switched to English", "con.bootFail": "BOOT FAILED: {err}",

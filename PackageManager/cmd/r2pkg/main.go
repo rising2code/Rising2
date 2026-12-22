@@ -126,7 +126,7 @@ func run(ctx context.Context, argv []string) error {
 	}{
 		{s3, "--s3", []string{"publish"}},
 		{yes, "--yes", []string{"pop", "clear", "clearstash"}},
-		{scope != r2pkg.KeepIgnored, "--ignored", []string{"verify", "verifytree", "verifyall", "resetall", "top", "pop", "delete"}},
+		{scope != r2pkg.KeepIgnored, ignoredOptions, []string{"verify", "verifytree", "verifyall", "resetall", "top", "pop", "delete"}},
 	} {
 		if o.used && !slices.Contains(o.cmds, cmd) {
 			return fmt.Errorf("%s doesn't work with %s, only with %s: %w", o.name, cmd, strings.Join(o.cmds, ", "), errUsage)
@@ -278,12 +278,13 @@ func run(ctx context.Context, argv []string) error {
 			check = m.VerifyTree
 		}
 		r, err := check(args[0], scope)
-		return report(r, err)
+		return report(r, err, false)
 	case "verifyall":
 		if !count(0, 0) {
 			return errUsage
 		}
-		return report(m.VerifyAll(scope))
+		r, err := m.VerifyAll(scope)
+		return report(r, err, true)
 	case "reset":
 		if !count(1, 3) {
 			return errUsage
@@ -379,7 +380,8 @@ func run(ctx context.Context, argv []string) error {
 	return errUsage
 }
 
-func report(r *r2pkg.Report, err error) error {
+// report prints what verify found. all = every package was checked, so nothing can be shadowed.
+func report(r *r2pkg.Report, err error, all bool) error {
 	if err != nil {
 		return err
 	}
@@ -396,9 +398,13 @@ func report(r *r2pkg.Report, err error) error {
 		}
 		fmt.Println(line)
 	}
+	overlaps := 0
 	for _, f := range r.Files {
-		if len(f.ClaimedBy) > 1 {
-			fmt.Printf("  overlap    %s  [%s]\n", f.Path, strings.Join(f.ClaimedBy, " < "))
+		switch {
+		case f.State == r2pkg.Shadowed: // only when checking single packages
+			fmt.Printf("  %-9s  %s  [Warning: the file of %s is used instead]\n", f.State, f.Path, f.Owner)
+		case f.State == r2pkg.OK && len(f.ClaimedBy) > 1:
+			overlaps++
 		}
 	}
 	downloaded := 0
@@ -407,10 +413,18 @@ func report(r *r2pkg.Report, err error) error {
 			downloaded++
 		}
 	}
-	if downloaded > 0 {
-		fmt.Printf("Note: ignored files weren't checked. %d of them come from a package, use --with-downloaded-ignored to check those.\n", downloaded)
+	if n := r.Count(r2pkg.Ignored); n > 0 {
+		fmt.Printf("Note: didn't check %s.\n", ignoredNote(n, downloaded))
 	}
-	fmt.Printf("%d ok, %d ignored, %d shadowed\n", r.Count(r2pkg.OK), r.Count(r2pkg.Ignored), r.Count(r2pkg.Shadowed))
+	line := fmt.Sprintf("%d ok", r.Count(r2pkg.OK))
+	if overlaps > 0 { // several packages have the path, and the highest one is in place
+		line += fmt.Sprintf(" (%d overlap)", overlaps)
+	}
+	line += fmt.Sprintf(", %d ignored", r.Count(r2pkg.Ignored))
+	if !all {
+		line += fmt.Sprintf(", %d shadowed", r.Count(r2pkg.Shadowed))
+	}
+	fmt.Println(line)
 	if n := len(r.Dirty()); n > 0 {
 		fmt.Printf("%s need attention.\n", nFiles(n))
 		return errNotClean
@@ -552,6 +566,14 @@ func showFiles(r *r2pkg.Result, verbose bool) {
 	fmt.Println("  " + strings.Join(parts, ", "))
 }
 
+// ignoredNote always names both options, so every message about ignored files reads the same.
+func ignoredNote(n, downloaded int) string {
+	return fmt.Sprintf("%s that ignore rules cover (%d from a package). Use %s to include them",
+		nFiles(n), downloaded, ignoredOptions)
+}
+
+const ignoredOptions = "--ignored/--with-downloaded-ignored"
+
 // showResult prints what a command did: packages, files, stash.
 func showResult(r *r2pkg.Result, verbose bool) {
 	name := func(v *r2pkg.Version) string {
@@ -568,11 +590,7 @@ func showResult(r *r2pkg.Result, verbose bool) {
 		fmt.Printf("Stashed %s in %s\n", nFiles(r.Stashed), r.Stash)
 	}
 	if n := r.IgnoredLeft; n > 0 {
-		fmt.Printf("Warning: ignored and not original, so left alone: %s. Use --ignored to include them", nFiles(n))
-		if d := r.DownloadedIgnoredLeft; d > 0 && d < n {
-			fmt.Printf(" (or --with-downloaded-ignored for the %d that a package has)", d)
-		}
-		fmt.Println(".")
+		fmt.Printf("Warning: left alone %s.\n", ignoredNote(n, r.DownloadedIgnoredLeft))
 	}
 	fmt.Println("Done.")
 }

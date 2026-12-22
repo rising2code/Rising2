@@ -129,19 +129,11 @@ func (m *Manager) plan(c change) (*plan, error) {
 	note := func(path string, a Action, from, to string) {
 		p.res.Files = append(p.res.Files, FileChange{path, a, from, to})
 	}
-	// origin says where the content on disk came from.
-	origin := func(o owned, had bool, cur *Props) string {
-		switch {
-		case !had && cur == nil:
-			return nowhere
-		case !had:
-			return "not from a package"
-		case cur == nil:
-			return c.from[o.at].label() + ", missing"
-		case *cur != o.file.Props.Props:
-			return c.from[o.at].label() + ", changed by hand"
+	origin := func(o owned, had bool, path string, cur *Props) string {
+		if !had {
+			return unownedOrigin(c.from, path, cur != nil)
 		}
-		return c.from[o.at].label()
+		return ownedOrigin(c.from, o, cur)
 	}
 	losing := func(path string, o owned, had bool, cur Props) {
 		if slices.Contains(known[key(path)], cur) {
@@ -177,7 +169,7 @@ func (m *Manager) plan(c change) (*plan, error) {
 			if old != nil {
 				losing(o.file.Path, o, true, *old)
 				p.deletes = append(p.deletes, o.file.Path)
-				note(o.file.Path, Deleted, origin(o, true, old), nowhere)
+				note(o.file.Path, Deleted, origin(o, true, o.file.Path, old), nowhere)
 			}
 		}
 		action := Added
@@ -188,14 +180,14 @@ func (m *Manager) plan(c change) (*plan, error) {
 			// The untouched file of a package that leaves goes with it, so it doesn't count as existing.
 			leaves := had && findLayer(c.to, o.pkg) < 0 && *cur == o.file.Props.Props
 			if n.file.Props.OnlyIfNotExist && !c.replace && !leaves {
-				note(n.file.Path, Kept, origin(o, had, cur), "onlyIfNotExist in "+c.to[n.at].label())
+				note(n.file.Path, Kept, origin(o, had, n.file.Path, cur), "onlyIfNotExist in "+c.to[n.at].label())
 				continue
 			}
 			losing(n.file.Path, o, had, *cur)
 			action = Changed
 		}
 		p.writes = append(p.writes, n)
-		note(n.file.Path, action, origin(o, had, cur), c.to[n.at].label())
+		note(n.file.Path, action, origin(o, had, n.file.Path, cur), c.to[n.at].label())
 	}
 	for _, k := range sortedKeys(was) {
 		if _, still := now[k]; still {
@@ -210,29 +202,25 @@ func (m *Manager) plan(c change) (*plan, error) {
 			continue
 		}
 		if !slices.Contains(known[k], *cur) {
-			if ignore, _ := ruleFor(c.to, 0, o.file.Path); ignore {
-				note(o.file.Path, Kept, origin(o, true, cur), "ignored")
+			if ignore, _, by := ruleFor(c.to, 0, o.file.Path); ignore {
+				note(o.file.Path, Kept, origin(o, true, o.file.Path, cur), "ignored in "+by)
 				continue
 			}
 			if c.leaveEdited != nil && c.leaveEdited(o) {
 				c.left[0]++
 				c.left[1]++
-				note(o.file.Path, Kept, origin(o, true, cur), "ignored")
+				note(o.file.Path, Kept, origin(o, true, o.file.Path, cur), nowhere)
 				continue
 			}
 		}
 		losing(o.file.Path, o, true, *cur)
 		p.deletes = append(p.deletes, o.file.Path)
-		note(o.file.Path, Deleted, origin(o, true, cur), nowhere)
+		note(o.file.Path, Deleted, origin(o, true, o.file.Path, cur), nowhere)
 	}
 	for _, f := range c.extra {
 		p.lose = append(p.lose, f)
 		p.deletes = append(p.deletes, f.Path)
-		from := "not from a package"
-		if f.State != Addition {
-			from += ", " + string(f.State)
-		}
-		note(f.Path, Deleted, from, nowhere)
+		note(f.Path, Deleted, unownedOrigin(c.from, f.Path, true), nowhere)
 	}
 	slices.SortStableFunc(p.res.Files, func(a, b FileChange) int { return strings.Compare(key(a.Path), key(b.Path)) })
 	p.res.IgnoredLeft, p.res.DownloadedIgnoredLeft = c.left[0], c.left[1]
@@ -255,8 +243,40 @@ func layerChanges(from, to []layer) (out []LayerChange) {
 	return out
 }
 
+// ownedOrigin says where the content of a file comes from, for a user to read.
+// cur is what is on disk, nil = missing.
+func ownedOrigin(layers []layer, o owned, cur *Props) string {
+	s := layers[o.at].label()
+	switch {
+	case cur == nil:
+		s += ", missing"
+	case *cur != o.file.Props.Props:
+		s += ", changed by hand"
+	default:
+		return s
+	}
+	if ignore, _, by := ruleFor(layers, o.at, o.file.Path); ignore {
+		s += ", ignored in " + by
+	}
+	return s
+}
+
+// unownedOrigin is the same for a path that is in no package's file list. A rule may still cover it.
+func unownedOrigin(layers []layer, p string, exists bool) string {
+	if !exists {
+		return nowhere
+	}
+	switch ignore, remove, by := ruleFor(layers, 0, p); {
+	case ignore:
+		return "no exact pkg, ignored in " + by
+	case remove:
+		return "no exact pkg, removable in " + by
+	}
+	return "no exact pkg"
+}
+
 func unownedState(layers []layer, p string) State {
-	if ignore, remove := ruleFor(layers, 0, p); ignore {
+	if ignore, remove, _ := ruleFor(layers, 0, p); ignore {
 		return Ignored
 	} else if remove {
 		return Removable
@@ -788,17 +808,16 @@ func (m *Manager) Clear(d OnDirty) error {
 	keep := lose[:0]
 	for _, f := range lose {
 		o, ok := own[key(f.Path)]
-		from := "not from a package"
-		if ok {
-			from = layers[o.at].label()
-		}
-		res.Files = append(res.Files, FileChange{f.Path, Deleted, from, nowhere})
 		if ok {
 			cur, err := m.diskProps(f.Path, &o.file.Props.SizeBytes)
 			if err != nil {
 				return err
 			}
-			if cur != nil && *cur == o.file.Props.Props {
+			if cur == nil {
+				continue // just deleted by someone else
+			}
+			res.Files = append(res.Files, FileChange{f.Path, Deleted, ownedOrigin(layers, o, cur), nowhere})
+			if *cur == o.file.Props.Props {
 				continue
 			}
 			f.Owner, f.State = o.pkg, Modified
@@ -806,6 +825,7 @@ func (m *Manager) Clear(d OnDirty) error {
 				f.State = Ignored
 			}
 		} else {
+			res.Files = append(res.Files, FileChange{f.Path, Deleted, unownedOrigin(layers, f.Path, true), nowhere})
 			f.State, f.Hint = unownedState(layers, f.Path), hintFor(layers, f.Path)
 		}
 		keep = append(keep, f)

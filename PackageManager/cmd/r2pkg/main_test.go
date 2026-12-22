@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	r2pkg "rising2packagemanager"
@@ -90,6 +91,22 @@ func TestCommands(t *testing.T) {
 		t.Fatal("the stash is gone without a yes")
 	}
 	ok("d\n", "clearStash")
+
+	// Both ignored options work in the same commands, and nowhere else.
+	for _, opt := range []string{"--ignored", "--with-downloaded-ignored"} {
+		for _, c := range [][]string{{"verify", "P"}, {"verifyTree", "P"}, {"verifyAll"}, {"resetAll"}, {"top"}} {
+			ok("", append(c, opt)...)
+		}
+		ok("y\n", "pop", opt)
+		ok("", "download", "P")
+		ok("", "delete", "P", opt)
+		ok("", "download", "P")
+		for _, c := range [][]string{{"download", "P"}, {"downloadTree", "P"}, {"update", "P"}, {"reset", "a.txt"}, {"clear"}, {"clearStash"}, {"installed"}} {
+			if err := do("", append(c, opt)...); !errors.Is(err, errUsage) || !strings.Contains(err.Error(), ignoredOptions) {
+				t.Errorf("%v %s: %v", c, opt, err)
+			}
+		}
+	}
 	ok("", "clearStash") // already empty
 	ok("", "top")
 	os.WriteFile(file, []byte("edited"), 0o644)

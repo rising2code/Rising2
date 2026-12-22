@@ -64,7 +64,7 @@ type Index struct {
 type IndexPackage struct {
 	Name        string         `yaml:"name"`
 	Description string         `yaml:"description"`
-	GuiText     string         `yaml:"guiText"`  // from the latest version, so a GUI needs no manifests
+	GuiText     string         `yaml:"guiText"`  // from the latest version, so a GUI needs no manifests. "" = no group
 	Versions    []IndexVersion `yaml:"versions"` // newest first
 }
 
@@ -102,7 +102,7 @@ type Manifest struct {
 	Name          string       `yaml:"name"`
 	Version       Version      `yaml:"version"`
 	Description   string       `yaml:"description"`
-	GuiText       string       `yaml:"guiText"` // the group to show it under, e.g. "Extra fun packs"
+	GuiText       string       `yaml:"guiText"` // optional: the group to show it under, e.g. "Extra fun packs"
 	DependsOn     []Dependency `yaml:"dependsOn"`
 	Zip           ZipInfo      `yaml:"zip"`
 	Files         []File       `yaml:"files"`
@@ -351,6 +351,8 @@ func formatInstalled(layers []InstalledLayer) []byte {
 const manualPart = `
 # Optional, written by hand. Remove the "#" to use:
 #
+# guiText: "Extra fun packs"   # group in the launcher
+#
 # dependsOn:
 #   - name: COMMON
 #     minVersion: 1.0.0
@@ -375,7 +377,7 @@ const manualPart = `
 // formatNewManifest writes what pack can calculate; the author adds the rest.
 func formatNewManifest(m *Manifest) []byte {
 	var b strings.Builder
-	fmt.Fprintf(&b, "schemaVersion: %d\nname: %s\nversion: %s\ndescription: \"\"\nguiText: \"\"  # group in the launcher, like \"Extra fun packs\"\n", schemaVersion, m.Name, m.Version)
+	fmt.Fprintf(&b, "schemaVersion: %d\nname: %s\nversion: %s\ndescription: \"\"\n", schemaVersion, m.Name, m.Version)
 	b.WriteString(manualPart)
 	fmt.Fprintf(&b, "\nzip:\n  sizeBytes: %d\n  sha3: %q\n", m.Zip.SizeBytes, m.Zip.SHA3)
 	b.WriteString("\n# Exact paths, relative to $root.\nfiles:\n")

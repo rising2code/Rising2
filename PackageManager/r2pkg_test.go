@@ -592,6 +592,45 @@ func TestResultSaysWhy(t *testing.T) {
 	}
 }
 
+// Files in no package's list still say which package's rule covers them.
+func TestResultNamesTheRule(t *testing.T) {
+	e := newEnv(t)
+	e.publish("P", "1.0.0", settingsRules+"remove:\n  - text: \"Bad\"\n    path: \"bad*\"\n", files{cfg: "default", "a.txt": "a"})
+	e.publish("TOP", "2.0.0", "ignore:\n  - text: \"Mine\"\n    path: \"top.txt\"\n", files{"b.txt": "b"})
+	e.must(e.m.Download(ctx, "P", nil, Ask))
+	e.must(e.m.Download(ctx, "TOP", nil, Ask))
+	want := []FileChange{
+		{"a.txt", Changed, "P 1.0.0, changed by hand", "P 1.0.0"},
+		{"bad1", Deleted, "no exact pkg, removable in P 1.0.0", "(none)"},
+		{cfg, Changed, "P 1.0.0, changed by hand, ignored in P 1.0.0", "P 1.0.0"},
+		{"extra", Deleted, "no exact pkg", "(none)"},
+		{"shots/1", Deleted, "no exact pkg, ignored in P 1.0.0", "(none)"},
+		{"top.txt", Deleted, "no exact pkg, ignored in TOP 2.0.0", "(none)"},
+	}
+	for _, f := range want {
+		e.edit(f.Path, "mine")
+	}
+	var last *Result
+	e.m.Changed = func(r *Result) { last = r }
+	e.must(e.m.ResetAll(ctx, Discard, AllIgnored))
+	if !slices.Equal(last.Files, want) {
+		t.Fatalf("resetAll: %+v", last.Files)
+	}
+
+	for _, f := range want {
+		e.edit(f.Path, "mine")
+	}
+	e.must(e.m.Clear(Discard))
+	for _, f := range want { // clear gives the same reasons
+		if !slices.Contains(last.Files, FileChange{f.Path, Deleted, f.From, "(none)"}) {
+			t.Errorf("clear: %s: %+v", f.Path, last.Files)
+		}
+	}
+	if len(last.Files) != len(want)+1 { // and b.txt
+		t.Errorf("clear: %+v", last.Files)
+	}
+}
+
 func TestInfoAndTypos(t *testing.T) {
 	e := newEnv(t)
 	e.base()
@@ -822,12 +861,15 @@ func TestPublish(t *testing.T) {
 	gui := e.store.file(manifestPath("GUI", ver("1.0.0")))
 	g, err := os.ReadFile(gui)
 	e.must(err)
-	e.must(os.WriteFile(gui, bytes.Replace(g, []byte(`guiText: ""`), []byte(`guiText: "Extra fun packs"`), 1), 0o644))
+	e.must(os.WriteFile(gui, append(g, "\nguiText: \"Extra fun packs\"\n"...), 0o644))
 	e.must(Publish(ctx, e.store, nil, "GUI", ver("1.0.0")))
 	x, err = getIndex(ctx, e.store)
 	e.must(err)
 	if x.Package("GUI").GuiText != "Extra fun packs" {
 		t.Fatalf("guiText isn't in Packages.yaml: %+v", x.Package("GUI"))
+	}
+	if b, _ := os.ReadFile(e.store.file(indexPath)); strings.Count(string(b), "guiText") != 1 {
+		t.Fatalf("guiText is optional, packages without it shouldn't get one:\n%s", b)
 	}
 
 	e.pack("TYPO", "1.0.0", "ignores:\n  - path: \"x\"\n", one("T"))

@@ -180,21 +180,21 @@ func owners(layers []layer) (map[string]owned, error) {
 
 // ruleFor finds the ignore or remove rule that covers a path. The highest package with a matching rule
 // decides. For an owned file, packages below its owner have no say: from is the owner's
-// layer, or 0 for files nobody owns.
-func ruleFor(layers []layer, from int, p string) (ignore, remove bool) {
+// layer, or 0 for files nobody owns. by is the package and version that has the rule.
+func ruleFor(layers []layer, from int, p string) (ignore, remove bool, by string) {
 	for i := len(layers) - 1; i >= from; i-- {
 		if matchRule(layers[i].Ignore, p) != nil {
-			return true, false
+			return true, false, layers[i].label()
 		}
 		if matchRule(layers[i].Remove, p) != nil {
-			return false, true
+			return false, true, layers[i].label()
 		}
 	}
-	return false, false
+	return false, false, ""
 }
 
 func ownedIgnored(layers []layer, o owned) bool {
-	ignore, _ := ruleFor(layers, o.at, o.file.Path)
+	ignore, _, _ := ruleFor(layers, o.at, o.file.Path)
 	return ignore
 }
 

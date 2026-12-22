@@ -246,7 +246,7 @@ func (m *Manager) unowned(layers []layer, own map[string]owned) (out []FileStatu
 			return
 		}
 		s := FileStatus{Path: p, State: Addition, Hint: hintFor(layers, p), SizeBytes: size}
-		if ignore, remove := ruleFor(layers, 0, p); ignore {
+		if ignore, remove, _ := ruleFor(layers, 0, p); ignore {
 			s.State = Ignored
 		} else if remove {
 			s.State = Removable

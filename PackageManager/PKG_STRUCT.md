@@ -96,7 +96,8 @@ packages:
 
 * `latest` is the highest version number.
 * `description` and `guiText` are copied from the latest version's manifest, so a GUI can show the list
-  without downloading any manifest.
+  without downloading any manifest. `guiText` is optional: a package without it has no such line, and a GUI
+  must show it without a group.
 
 ### Package manifest
 
@@ -105,7 +106,7 @@ schemaVersion: 1
 name: EXES
 version: 1.1.0
 description: "Patched game and server, plus the original EXEs"
-guiText: "Original Base Game"  # group in the launcher, only for display
+guiText: "Original Base Game"  # optional: group in the launcher, only for display
 
 # minVersion and maxVersion are optional, and both are inclusive.
 dependsOn:
@@ -274,7 +275,7 @@ container passes `stash-all` or `discard` itself.
 ### Ignored files
 
 `verify*`, `resetAll`, `top`, `pop` and `delete` leave ignored files alone, also missing ones, and say how many
-they skipped. Two options include them:
+they skipped. Two options include them. Both work in all of these commands, and every message names both:
 
 | Option | Which | Example |
 |---|---|---|
@@ -294,6 +295,22 @@ COMMON: 1.0.0 -> 1.1.0
   kept     bin/settings.n2  [SETTINGS 1.0.0 -> onlyIfNotExist in SETTINGS 1.1.0]
   1 added, 1 deleted, 1 kept
 ```
+
+The reason also names the package whose rule covers the file:
+
+| Reason | Meaning |
+|---|---|
+| `no exact pkg` | in no package's file list: made by the player or the game |
+| `no exact pkg, removable in COMMON 1.0.0` | the same, but a `remove` rule of COMMON covers it |
+| `no exact pkg, ignored in LOGS 1.0.0` | the same with an `ignore` rule |
+| `SETTINGS 1.2.0, changed by hand, ignored in SETTINGS 1.2.0` | in a package's file list, and ignored |
+
+Two words for a path that several packages have, whatever its content:
+
+* **overlap**: the highest package's file is in place. That is part of `ok`, so it is only counted:
+  `8 ok (1 overlap), 2 ignored`.
+* **shadowed**: seen from one package, a higher one's file is used instead. `verify(pkg)` lists these as a
+  warning, but the result is still clean. `verifyAll()` checks every package, so it has none.
 
 If nothing changed it says `0 files updated`. Above 50 files per kind the rest is only counted, unless
 `--verbose`. `reset` first shows the file's size, CRC32 and SHA3, or "not found" and the most similar name.
@@ -339,9 +356,10 @@ schemaVersion: 1
 name: EXES
 version: 1.1.0
 description: ""
-guiText: ""  # group in the launcher, like "Extra fun packs"
 
 # Optional, written by hand. Remove the "#" to use:
+#
+# guiText: "Extra fun packs"   # group in the launcher
 #
 # dependsOn:
 #   - name: COMMON

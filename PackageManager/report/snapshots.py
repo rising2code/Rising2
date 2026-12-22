@@ -121,8 +121,8 @@ class Run:
         """The author adds the manual part to a packed manifest. once: paths to mark onlyIfNotExist."""
         p = REMOTE / "pkgs" / pkg / ver / "manifest.yaml"
         t = p.read_bytes().decode()
-        for old, new in [('guiText: ""', f'guiText: "{gui}"')] * bool(gui) + [
-                (f' }}\n    path: "{o}"', f', onlyIfNotExist: true }}\n    path: "{o}"') for o in once]:
+        text = (f'guiText: "{gui}"\n' if gui else "") + text
+        for old, new in [(f' }}\n    path: "{o}"', f', onlyIfNotExist: true }}\n    path: "{o}"') for o in once]:
             assert t.count(old) == 1, (pkg, ver, old)
             t = t.replace(old, new)
         p.write_bytes((t + ("\n" + text if text else "")).encode())

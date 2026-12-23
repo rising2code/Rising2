@@ -20,7 +20,7 @@ import (
 const (
 	appTitle      = "Rising2 Launcher"
 	winW, winH    = 912, 648 // in 96-DPI pixels
-	minW, minH    = 600, 470
+	minW, minH    = 720, 470
 	webview2Page  = "https://developer.microsoft.com/microsoft-edge/webview2/"
 	createNoWindw = 0x08000000
 )

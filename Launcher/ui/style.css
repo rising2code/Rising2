@@ -18,7 +18,7 @@ html[data-edge=tr] *, html[data-edge=bl] * { cursor: nesw-resize !important; }
 .body, .taskbar, .balloon { zoom: var(--zoom, 1); }
 html[lang=he] h1, html[lang=he] .title, html[lang=he] .links h2 { font-family: Tahoma, sans-serif; }
 /* LTR islands inside Hebrew text: paths, IPs, file names. */
-code { direction: ltr; unicode-bidi: isolate; }
+code { direction: ltr; unicode-bidi: isolate; overflow-wrap: anywhere; }
 code { font-family: Consolas, "Lucida Console", monospace; background: #fff8; padding: 0 3px; border-radius: 2px; }
 
 .window { height: 100%; display: flex; flex-direction: column; background: var(--face);
@@ -73,14 +73,16 @@ code { font-family: Consolas, "Lucida Console", monospace; background: #fff8; pa
 .pane-foot { margin-top: auto; color: #fff; font-size: 11px; text-shadow: 1px 1px #0004; line-height: 1.5; }
 
 .pages { flex: 1; position: relative; min-width: 0; }
-.page { position: absolute; inset: 0; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
+.page { position: absolute; inset: 0; overflow: hidden auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
   opacity: 0; transform: translateX(var(--slide, 14px)); pointer-events: none; transition: opacity .25s, transform .35s var(--ease); }
 [dir=rtl] .page { --slide: -14px; }
+.page > * { flex-shrink: 0; }
+.page > .grow, .page > .tabctl, .page > .sunken { flex: 1 0 120px; } /* these take the free space; below 120px the page scrolls */
 .page.active { opacity: 1; transform: none; pointer-events: auto; }
 h1 { margin: 0; font: bold 16px "Trebuchet MS", Tahoma, sans-serif; color: #0a246a; }
 .hint { margin: -4px 0 0; color: #333; line-height: 1.45; }
 
-fieldset { margin: 0; border: 1px solid #d0d0bf; border-radius: 4px; padding: 6px 10px 10px; display: flex; flex-direction: column; gap: 6px; }
+fieldset { margin: 0; min-width: 0; border: 1px solid #d0d0bf; border-radius: 4px; padding: 6px 10px 10px; display: flex; flex-direction: column; gap: 6px; }
 fieldset.grow { flex: 1; min-height: 0; }
 legend { color: #0046d5; padding: 0 4px; }
 .small { font-size: 11px; margin-inline-start: 6px; color: #0046d5; }
@@ -98,11 +100,11 @@ textarea { flex: 1; min-height: 0; resize: none; font-family: Consolas, monospac
 .check.fixed { color: #444; }
 .req { color: #888; font-size: 11px; }
 
-.row { display: flex; align-items: center; gap: 8px; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .row.tight { gap: 6px; }
 
 /* ---------- XP button + ripple ---------- */
-.btn { position: relative; overflow: hidden; min-width: 82px; padding: 4px 12px; font: inherit; cursor: pointer;
+.btn { position: relative; overflow: hidden; white-space: nowrap; min-width: 82px; padding: 4px 12px; font: inherit; cursor: pointer;
   border: 1px solid #003c74; border-radius: 3px; color: #000;
   background: linear-gradient(180deg, #fff 0%, #ecebe6 85%, #d6d0c5 100%);
   box-shadow: inset 0 -1px 0 #0001; transition: box-shadow .15s, transform .08s; }
@@ -170,11 +172,14 @@ a.pill:hover { text-decoration: underline; }
 /* ---------- Desktop + XP taskbar ---------- */
 .desk { flex: 1; min-height: 0; position: relative; display: flex; }
 .desktop { position: absolute; inset: 0; background: #3a6ea5 url("bg001.png") center / cover no-repeat; }
-.app { position: absolute; inset: 0; background: var(--face);
-  transform-origin: var(--task-x, 60px) calc(100% + 110px); transition: transform .32s var(--ease), opacity .28s, visibility .32s; }
-[dir=rtl] .app { --task-x: calc(100% - 60px); }
+/* An open app leaves the first column of icons and a strip above the taskbar visible.
+   These sizes grow with the text, like the icons do. */
+.app { position: absolute; inset-block: 0 10px; inset-inline: var(--icons-w) 0; background: var(--face);
+  --icons-w: 108px; border: 1px solid var(--luna-4); border-top: 0; box-shadow: 0 2px 8px #0007; overflow: hidden;
+  transform-origin: var(--task-x, calc(60px - var(--icons-w))) calc(100% + 110px); transition: transform .32s var(--ease), opacity .28s, visibility .32s; }
+[dir=rtl] .app { --task-x: calc(100% - 60px + var(--icons-w)); }
 .app.minimized { transform: scale(.08); opacity: 0; visibility: hidden; pointer-events: none; }
-/* Desktop icons: under the apps, so they show when the current app is minimized. */
+/* Desktop icons. The first column stays visible next to an open app. */
 .icons { position: absolute; inset: 0; padding: 12px; zoom: var(--zoom, 1); user-select: none;
   display: flex; flex-flow: column wrap; align-content: flex-start; gap: 10px; }
 .icon { width: 84px; padding: 4px 2px; border: 0; background: none; cursor: pointer;

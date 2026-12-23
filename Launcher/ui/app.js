@@ -272,7 +272,7 @@ const APPS = [
   { id: "app-packages", ico: "icons/package.ico", name: "sample.packages", page: "apps/packages/index.html" },
   { id: "app-servers", ico: "icons/server.ico", name: "sample.servers", page: "apps/servers/index.html" },
   { id: "app-terminal", ico: "icons/terminal.ico", name: "task.terminal" },
-  { id: "discord", ico: "icons/discord.ico", name: "task.discord", url: "https://discord.gg/CkJ343DFm" },
+  { id: "discord", ico: "icons/discord.ico", name: "task.discord", url: "https://discord.gg/aABJeW3SUH" },
 ];
 const task = $("#task");
 const icoHtml = (a) => `<img src="${a.ico}" alt="" draggable="false">`;

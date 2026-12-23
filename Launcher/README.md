@@ -6,9 +6,11 @@ It replaces [REExtraUtils](https://github.com/yonixw/REExtraUtils) and keeps all
 1. **Hosts / Redirect**: points the old GameSpy domains to this PC or to the fan server. Writes the same
    `# RisingEagle Game` marker as REExtraUtils, so redirects made by the old tool get cleaned up too.
 2. **Duplicate client**: copies `RisingEagle.exe` to `_DUPNN.exe` with its own `.lNN` / `storage.dNN`.
-3. **Undocumented info**: exe arguments, F11/server admin commands, Tcl console notes. The notes are the
+3. **EXE Patch**: saves a patched copy (`X_modded.exe`) of the client, the unofficial server or the official server.
+   Works only on the three original files, recognized by their SHA3-384. [What each patch does and why](docs/exe-patches.md).
+4. **Undocumented info**: exe arguments, F11/server admin commands, Tcl console notes. The notes are the
    original RTF files in `data/info/`: edit them in WordPad, and colors, bold and highlights show in the launcher.
-4. **Suggested links**: fetches `links.txt` from the latest REExtraUtils release, and falls back to a built-in copy.
+5. **Suggested links**: fetches `links.txt` from the latest REExtraUtils release, and falls back to a built-in copy.
 
 ![Rising2 Launcher: Hosts / Redirect page](screenshot.png)
 
@@ -22,6 +24,7 @@ On Windows 7/8.1 it shows a "not supported" message and exits.
 | Window, JS↔Go bridge, UAC helper | `main_windows.go` |
 | Raw Win32 calls (frameless window, UAC, file dialog) | `win32_windows.go` |
 | The actual work (hosts, duplicates, links), no Windows calls | `actions.go` + `actions_test.go` |
+| EXE patches (hashes, offsets), no Windows calls | `exepatch.go` + `exepatch_test.go` |
 | Saved settings (YAML file next to the exe) | `settings.go` + `settings_test.go` |
 | UI (XP look, Matrix title bar, ripples) | `ui/`, one folder per app in `ui/apps/` |
 | Serving the UI from inside the exe | `assets.go` + `assets_test.go`, `serve_windows.go` |

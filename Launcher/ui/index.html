@@ -38,11 +38,12 @@
         <div class="pane-head" data-i18n="nav.tools"></div>
         <button class="nav active" data-page="hosts"><b>1</b> <span data-i18n="nav.hosts"></span></button>
         <button class="nav" data-page="dup"><b>2</b> <span data-i18n="nav.dup"></span></button>
+        <button class="nav" data-page="patch"><b>3</b> <span data-i18n="nav.patch"></span></button>
       </div>
       <div class="pane-group">
         <div class="pane-head" data-i18n="nav.knowledge"></div>
-        <button class="nav" data-page="info"><b>3</b> <span data-i18n="nav.info"></span></button>
-        <button class="nav" data-page="links"><b>4</b> <span data-i18n="nav.links"></span></button>
+        <button class="nav" data-page="info"><b>4</b> <span data-i18n="nav.info"></span></button>
+        <button class="nav" data-page="links"><b>5</b> <span data-i18n="nav.links"></span></button>
       </div>
       <div class="pane-foot" id="who"></div>
     </nav>
@@ -72,7 +73,7 @@
         </div>
       </section>
 
-      <section class="page" id="page-dup">
+      <section class="page dropzone" id="page-dup">
         <h1 data-i18n="dup.title"></h1>
         <p class="hint" data-i18n-html="dup.hint" data-vars='{"log":".lNN","storage":"storage.dNN"}'></p>
 
@@ -95,6 +96,29 @@
 
         <div class="row">
           <button class="btn primary" id="btnDup" data-i18n="dup.create"></button>
+        </div>
+      </section>
+
+      <section class="page dropzone" id="page-patch">
+        <h1 data-i18n="patch.title"></h1>
+        <p class="hint" data-i18n="patch.hint"></p>
+
+        <fieldset>
+          <legend data-i18n="patch.path"></legend>
+          <div class="row tight">
+            <input type="text" id="patchExe" placeholder="C:\Games\Rising Eagle\bin\win32\RisingEagle.exe" spellcheck="false" dir="ltr">
+            <button class="btn" id="patchPick" data-i18n="dup.browse"></button>
+          </div>
+          <div class="exetype" id="patchType" hidden><img alt=""><b></b></div>
+        </fieldset>
+
+        <fieldset id="patchBox" hidden>
+          <legend data-i18n="patch.options"></legend>
+          <div id="patchList"></div> <!-- filled from PATCHES in app.js -->
+        </fieldset>
+
+        <div class="row" id="patchSaveRow" hidden>
+          <button class="btn primary" id="patchSave" data-i18n="patch.save"></button>
         </div>
       </section>
 

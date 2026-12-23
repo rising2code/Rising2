@@ -151,6 +151,12 @@ func bindBridge(w webview2.WebView, hwnd uintptr, settings *Settings) {
 func handlers(w webview2.WebView, hwnd uintptr, settings *Settings) map[string]handler {
 	hostsPath := filepath.Join(os.Getenv("SystemRoot"), "System32", "drivers", "etc", "hosts")
 
+	dialog := func(current, title string, save bool) string {
+		done := make(chan string, 1)
+		w.Dispatch(func() { done <- exeDialog(hwnd, current, title, save) }) // dialogs belong on the UI thread
+		return <-done
+	}
+
 	return map[string]handler{
 		"app.boot": func(json.RawMessage) (any, error) {
 			info := map[string]string{}
@@ -206,23 +212,46 @@ func handlers(w webview2.WebView, hwnd uintptr, settings *Settings) map[string]h
 			if err := json.Unmarshal(args, &req); err != nil {
 				return nil, err
 			}
-			req.Exe = strings.Trim(strings.TrimSpace(req.Exe), `"`)
-			if IsLnk(req.Exe) {
-				target, err := ResolveLnk(req.Exe)
-				if err != nil {
-					return nil, M("err.lnk", "name", filepath.Base(req.Exe))
-				}
-				req.Exe = target
+			var err error
+			if req.Exe, err = typedExe(req.Exe); err != nil {
+				return nil, err
 			}
 			return privileged("dup", req, func() (Msg, error) { return CreateDups(req) })
 		},
 
-		"dup.pick": func(args json.RawMessage) (any, error) {
+		"exe.pick": func(args json.RawMessage) (any, error) {
 			var current string
 			_ = json.Unmarshal(args, &current)
-			done := make(chan string, 1)
-			w.Dispatch(func() { done <- openFileDialog(hwnd, current) }) // dialogs belong on the UI thread
-			return <-done, nil
+			return dialog(current, "Choose an exe of the game", false), nil
+		},
+
+		"exe.inspect": func(args json.RawMessage) (any, error) {
+			var path string
+			_ = json.Unmarshal(args, &path)
+			path, err := typedExe(path)
+			if err != nil {
+				return nil, err
+			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return nil, err
+			}
+			info, err := InspectExe(b)
+			info.Path = path
+			return info, err
+		},
+
+		// Asks where to save, then writes the patched copy. A cancelled dialog answers null.
+		"exe.save": func(args json.RawMessage) (any, error) {
+			var req ExeRequest
+			if err := json.Unmarshal(args, &req); err != nil {
+				return nil, err
+			}
+			req.Out = dialog(ModdedName(req.Exe), "Save the patched exe as", true)
+			if req.Out == "" {
+				return nil, nil
+			}
+			return privileged("exe", req, func() (Msg, error) { return SaveExe(req) })
 		},
 
 		"links.fetch": func(json.RawMessage) (any, error) {
@@ -244,6 +273,19 @@ func handlers(w webview2.WebView, hwnd uintptr, settings *Settings) map[string]h
 			return nil, nil
 		},
 	}
+}
+
+// typedExe cleans a path the user typed or pasted (quotes, spaces) and follows a shortcut.
+func typedExe(path string) (string, error) {
+	path = strings.Trim(strings.TrimSpace(path), `"`)
+	if !IsLnk(path) {
+		return path, nil
+	}
+	target, err := ResolveLnk(path)
+	if err != nil {
+		return "", M("err.lnk", "name", filepath.Base(path))
+	}
+	return target, nil
 }
 
 func flushDNS() {
@@ -321,6 +363,13 @@ func elevatedChild(jobPath string) int {
 			if err = json.Unmarshal(job.Req, &r); err == nil {
 				var m Msg
 				m, err = CreateDups(r)
+				job.Msg = &m
+			}
+		case "exe":
+			var r ExeRequest
+			if err = json.Unmarshal(job.Req, &r); err == nil {
+				var m Msg
+				m, err = SaveExe(r)
 				job.Msg = &m
 			}
 		default:

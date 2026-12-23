@@ -442,23 +442,29 @@ $("#btnHostsRemove").onclick = (e) => {
 const dupExe = $("#dupExe");
 dupExe.addEventListener("input", () => store.set("exe", dupExe.value.trim()));
 $("#btnPick").onclick = async () => {
-  const p = await call("dup.pick", dupExe.value.trim());
+  const p = await call("exe.pick", dupExe.value.trim());
   if (p) { dupExe.value = p; store.set("exe", p); }
 };
 // Drag & drop from Explorer. The browser would download the file, so stop that
 // everywhere. A page only knows a file's name; Go reads the full path from the File
 // object (filedrop_windows.go) and calls window.__dropped(path).
+let dropPage = null; // the page under the mouse, if it takes files
+function dragOver(page) {
+  dropPage = page;
+  $$(".dropzone").forEach((p) => p.classList.toggle("dropping", p === page));
+}
 onAll("dragover", (e) => {
   e.preventDefault();
-  e.dataTransfer.dropEffect = e.target.closest("#page-dup") ? "copy" : "none";
-  $("#page-dup").classList.toggle("dropping", !!e.target.closest("#page-dup"));
+  dragOver(e.target.closest(".dropzone"));
+  e.dataTransfer.dropEffect = dropPage ? "copy" : "none";
 });
-document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) $("#page-dup").classList.remove("dropping"); });
+document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) dragOver(null); });
 onAll("drop", (e) => {
   e.preventDefault();
-  $("#page-dup").classList.remove("dropping");
+  dragOver(null);
+  dropPage = e.target.closest(".dropzone");
   const file = e.dataTransfer.files[0];
-  if (!file || !e.target.closest("#page-dup")) return;
+  if (!file || !dropPage) return;
   if (window.chrome?.webview?.postMessageWithAdditionalObjects) {
     window.chrome.webview.postMessageWithAdditionalObjects("rising2:drop", [file]);
   } else {
@@ -466,11 +472,13 @@ onAll("drop", (e) => {
   }
 });
 window.__dropped = (path) => {
-  if (!/\.exe$/i.test(path)) { log(t("dup.dropNotExe", { name: path.split("\\").pop() }), "warn"); return; }
-  dupExe.value = path;
-  store.set("exe", path);
-  dupExe.classList.remove("flash"); void dupExe.offsetWidth; dupExe.classList.add("flash");
+  const patching = dropPage?.id === "page-patch"; // it checks the content, so any name is fine
+  if (!patching && !/\.exe$/i.test(path)) { log(t("dup.dropNotExe", { name: path.split("\\").pop() }), "warn"); return; }
+  const input = patching ? patchExe : dupExe;
+  input.value = path;
+  input.classList.remove("flash"); void input.offsetWidth; input.classList.add("flash");
   log(t("dup.dropped", { path }));
+  patching ? inspectExe() : store.set("exe", path);
 };
 
 $("#btnDup").onclick = (e) => {
@@ -479,7 +487,67 @@ $("#btnDup").onclick = (e) => {
   run(e.currentTarget, t("dup.creating", { n: req.count }), () => call("dup.create", req));
 };
 
-// ---------- 3] Info ----------
+// ---------- 3] EXE Patch ----------
+// What each patch does to the bytes is in exepatch.go. Go says which ones an exe has.
+const PATCHES = ["noupdate", "domain", "http", "nosign", "crc", "sameip", "oneplayer"];
+const patchExe = $("#patchExe");
+let exeInfo = null; // Go's answer: {path, type, patches}
+$("#patchList").innerHTML = PATCHES.map((id) => `<div class="patch" data-patch="${id}">
+  <label><input type="checkbox"> <span><span data-i18n="patch.${id}"></span>${id === "domain" ? ' <input type="text" id="patchDomain" value="rising2.net" maxlength="11" spellcheck="false" dir="ltr">' : ""} <span class="req" data-i18n="patch.officialOnly"></span></span></label>
+  <small data-i18n="patch.${id}.tip"></small></div>`).join("");
+const patchCheck = (id) => $(`[data-patch=${id}] input[type=checkbox]`);
+const patchDomain = $("#patchDomain");
+
+function renderExe() {
+  ["#patchType", "#patchBox", "#patchSaveRow"].forEach((s) => ($(s).hidden = !exeInfo));
+  if (!exeInfo) return;
+  $("#patchType img").src = exeInfo.type === "client" ? "icons/Rising2.ico" : "icons/server.ico";
+  const name = $("#patchType b");
+  name.dataset.i18n = "patch.type." + exeInfo.type; // so a language change updates it too
+  name.textContent = t(name.dataset.i18n);
+  PATCHES.forEach((id) => {
+    // One that doesn't fit this exe stays visible, grayed out and tagged. Only the official server has extras.
+    $(`[data-patch=${id}]`).classList.toggle("off", !exeInfo.patches.includes(id));
+    patchCheck(id).disabled = !exeInfo.patches.includes(id);
+    patchCheck(id).checked = false;
+  });
+  syncPatches();
+}
+function syncPatches() {
+  // A lone player can only be counted without the address rule.
+  const alone = patchCheck("oneplayer").checked;
+  patchCheck("sameip").disabled = alone || !exeInfo.patches.includes("sameip");
+  if (alone) patchCheck("sameip").checked = true;
+  const bad = patchCheck("domain").checked && !/^(?=.{11}$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]+$/i.test(patchDomain.value.trim());
+  patchDomain.classList.toggle("bad", bad);
+  $("#patchSave").disabled = bad;
+}
+$("#patchList").addEventListener("change", (e) => {
+  // Another server has no GameSpy certificate, so a new domain needs these two as well.
+  if (e.target === patchCheck("domain") && e.target.checked) ["http", "nosign"].forEach((id) => (patchCheck(id).checked = true));
+  syncPatches();
+});
+patchDomain.addEventListener("input", syncPatches);
+
+async function inspectExe() {
+  const path = patchExe.value.trim();
+  let info = null;
+  try { info = path && await call("exe.inspect", path); } catch (e) { logErr(e); }
+  if (path !== patchExe.value.trim()) return; // another file was chosen meanwhile
+  exeInfo = info;
+  renderExe();
+}
+patchExe.addEventListener("change", inspectExe);
+$("#patchPick").onclick = async () => {
+  const p = await call("exe.pick", patchExe.value.trim());
+  if (p) { patchExe.value = p; inspectExe(); }
+};
+$("#patchSave").onclick = (e) => {
+  const patches = exeInfo.patches.filter((id) => patchCheck(id).checked);
+  run(e.currentTarget, t("patch.saving"), () => call("exe.save", { exe: exeInfo.path, patches, domain: patchDomain.value.trim() }));
+};
+
+// ---------- 4] Info ----------
 // Minimal RTF -> HTML for the notes written in WordPad: colors, highlight, bold,
 // italic, underline and fonts. Paragraph layout and font sizes are ignored.
 const BS = "\\";
@@ -572,7 +640,7 @@ function showInfo(name, animate = true) {
 }
 $$(".tab").forEach((tb) => (tb.onclick = () => showInfo(tb.dataset.info)));
 
-// ---------- 4] Links ----------
+// ---------- 5] Links ----------
 let linksState = null; // {online, error}
 function renderLinks(text) {
   return text.split("\n").map((l) => {
@@ -647,7 +715,9 @@ function mockCall(method, args) {
     case "hosts.apply": return args.ip
       ? wait({ code: "hosts.applied", args: { n: args.domains.length, ip: args.ip } }, 1200)
       : wait({ code: "hosts.removed" });
-    case "dup.pick": return wait("C:\\Games\\Rising Eagle\\RisingEagle.exe");
+    case "exe.pick": return wait("C:\\Games\\Rising Eagle\\RisingEagle.exe");
+    case "exe.inspect": return wait({ path: args, type: "official", patches: PATCHES }, 100);
+    case "exe.save": return wait({ code: "patch.done", args: { path: "C:\\Games\\Rising Eagle\\RisingEagle_modded.exe" } });
     case "dup.create": return fail("err.notGameExe", { text: "storage.dat" });
     case "links.fetch": return wait({ text: "# Discords\n\nhttps://discord.com/invite/example [Newer]\n\n## Old\nhttps://example.com", online: false, error: "mock" });
     default: return wait(null, 10);

@@ -271,7 +271,20 @@ a.pill:hover { text-decoration: underline; }
   border: 1px solid #8ca6d8; box-shadow: 1px 2px 2px #0004; }
 .msgbox-btns { display: flex; justify-content: center; gap: 8px; padding: 0 18px 14px; }
 
-/* Drop target for dragging RisingEagle.exe from Explorer. */
-#page-dup.dropping { outline: 2px dashed #2a8a3e; outline-offset: -6px; background: #e9f7ec80; }
-#dupExe.flash, .xplist tr.flash td { animation: flash 1s var(--ease); }
+/* ---------- EXE Patch ---------- */
+#page-patch [hidden] { display: none; }
+.exetype { display: flex; align-items: center; gap: 8px; }
+.exetype img { width: 32px; height: 32px; }
+.patch + .patch { margin-top: 8px; }
+.patch label { font-weight: bold; }
+.patch small { display: block; margin-inline-start: 22px; font-size: 11px; line-height: 1.4; color: #555; }
+.patch .req { display: none; }
+.patch.off label, .patch.off small { color: #a19f94; }
+.patch.off .req { display: inline; margin-inline-start: 4px; padding: 0 6px; border: 1px solid #c9c5b2; border-radius: 8px; font-weight: normal; color: #6b6858; }
+.patch input[type=text] { width: 110px; font-family: Consolas, monospace; }
+.patch input.bad { border-color: var(--bad); background: #ffecec; }
+
+/* Drop target for dragging an exe from Explorer. */
+.dropzone.dropping { outline: 2px dashed #2a8a3e; outline-offset: -6px; background: #e9f7ec80; }
+input.flash, .xplist tr.flash td { animation: flash 1s var(--ease); }
 @keyframes flash { from { background: #b7f5c4; box-shadow: 0 0 0 4px #3cff6b55; } }

@@ -36,6 +36,7 @@ var (
 	procDeleteObject         = gdi32.NewProc("DeleteObject")
 	procShellExecuteEx       = shell32.NewProc("ShellExecuteExW")
 	procGetOpenFileName      = comdlg32.NewProc("GetOpenFileNameW")
+	procGetSaveFileName      = comdlg32.NewProc("GetSaveFileNameW")
 )
 
 const (
@@ -251,9 +252,13 @@ type openFileName struct {
 	flagsEx       uint32
 }
 
-// openFileDialog shows the classic "Open" dialog for RisingEagle.exe. "" = cancelled.
-func openFileDialog(owner uintptr, current string) string {
-	filter := utf16.Encode([]rune("RisingEagle.exe\x00RisingEagle*.exe\x00All programs\x00*.exe\x00\x00"))
+// exeDialog shows the classic "Open" or "Save As" dialog for an exe. "" = cancelled.
+func exeDialog(owner uintptr, current, title string, save bool) string {
+	filter := utf16.Encode([]rune("Programs\x00*.exe;*.exe.*\x00All files\x00*.*\x00\x00"))
+	proc, flags := procGetOpenFileName, uint32(0x1000) // FILEMUSTEXIST
+	if save {
+		proc, flags = procGetSaveFileName, 0x2|0x4 // OVERWRITEPROMPT|HIDEREADONLY
+	}
 	buf := make([]uint16, 1024)
 	copy(buf[:len(buf)-1], utf16.Encode([]rune(current)))
 
@@ -262,14 +267,15 @@ func openFileDialog(owner uintptr, current string) string {
 		filter:  &filter[0],
 		file:    &buf[0],
 		maxFile: uint32(len(buf)),
-		title:   u16("Choose RisingEagle.exe"),
-		flags:   0x1000 | 0x800 | 0x8 | 0x80000, // FILEMUSTEXIST|PATHMUSTEXIST|NOCHANGEDIR|EXPLORER
+		title:   u16(title),
+		flags:   flags | 0x800 | 0x8 | 0x80000, // PATHMUSTEXIST|NOCHANGEDIR|EXPLORER
+		defExt:  u16("exe"),
 	}
 	if current != "" {
 		ofn.initialDir = u16(filepath.Dir(current))
 	}
 	ofn.structSize = uint32(unsafe.Sizeof(ofn))
-	if r, _, _ := procGetOpenFileName.Call(uintptr(unsafe.Pointer(&ofn))); r == 0 {
+	if r, _, _ := proc.Call(uintptr(unsafe.Pointer(&ofn))); r == 0 {
 		return ""
 	}
 	return windows.UTF16ToString(buf)

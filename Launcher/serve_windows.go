@@ -47,7 +47,7 @@ func serveUI(w webview2.WebView, settings *Settings) bool {
 			defer comRelease(*(*unsafe.Pointer)(unsafe.Pointer(&stream)))
 		}
 		// no-store: a newer exe must never show files cached from an older one.
-		headers, _ := windows.UTF16PtrFromString("Content-Type: " + mime + "\r\nCache-Control: no-store")
+		headers, _ := windows.UTF16PtrFromString("Content-Type: " + mime + "\r\nCache-Control: no-store\r\nContent-Security-Policy: " + uiPolicy)
 		reasonPtr, _ := windows.UTF16PtrFromString(reason)
 		var resp unsafe.Pointer
 		hr := comCall(env, 4, stream, status, ptr(reasonPtr), ptr(headers), ptr(&resp)) // CreateWebResourceResponse

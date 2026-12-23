@@ -20,6 +20,10 @@ var assets embed.FS
 // .localhost names never leave this computer.
 const uiHost = "http://rising2.localhost/"
 
+// Sent with every page: it may only load what is inside the exe, so the launcher never depends on
+// a CDN or any other site. Anything that needs the internet (links, server status) goes through Go.
+const uiPolicy = "default-src 'self' 'unsafe-inline'"
+
 // Not taken from the system: on Windows that is the registry, which other programs change.
 var mimeTypes = map[string]string{
 	".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",

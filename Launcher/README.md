@@ -60,6 +60,10 @@ The UI is a normal website inside the exe. The window opens `http://rising2.loca
 launcher answers every request to that address from its own files. No port is opened and there is no size limit.
 Anything you put in `ui/` is built in, and pages load it by its relative path.
 
+**No CDN:** pages can't load anything from the internet, not even fonts or `fetch()`. The launcher blocks it
+(`uiPolicy` in `assets.go`), and the build fails if a page points to a file outside the exe. For online data, such as
+server status, add a method in Go and call it from the page. The fonts are ones that come with Windows.
+
 **Adding an app:** create `ui/apps/<name>/index.html` (copy one of the samples) and add a line to `APPS` in
 `ui/app.js` (its icon goes in `ui/icons/`). The page opens in an iframe the first time its icon is clicked. Language, text size, ripples and
 `data-url` links work inside it, and `parent.launcher` gives it `call` (Go), `log`, `run`, `t`, `store` and

@@ -29,11 +29,12 @@ func TestAsset(t *testing.T) {
 	}
 }
 
-// Every file the UI mentions must be in the exe: a missing one only shows up as a blank spot.
+// Every file the UI mentions must be in the exe, never on another site (uiPolicy blocks those):
+// a missing one only shows up as a blank spot.
 func TestUILinks(t *testing.T) {
 	refs := map[string]*regexp.Regexp{
 		".html": regexp.MustCompile(`(?:src|href)="([^"#]+)"`),
-		".css":  regexp.MustCompile(`url\("?([^")]+)"?\)`),
+		".css":  regexp.MustCompile(`(?:url\(|@import )["']?([^"')]+)`),
 		".js":   regexp.MustCompile(`"((?:apps|icons)/[^"]+)"`), // APPS in app.js
 	}
 	n := 0
@@ -47,6 +48,7 @@ func TestUILinks(t *testing.T) {
 		for _, m := range re.FindAllStringSubmatch(string(src), -1) {
 			u, err := base.Parse(m[1])
 			if err != nil || !strings.HasPrefix(u.String(), uiHost) {
+				t.Errorf("%s: %q is outside the exe", p, m[1])
 				continue
 			}
 			n++

@@ -62,6 +62,10 @@ Anything you put in `ui/` is built in, and pages load it by its relative path.
 `data-url` links work inside it, and `parent.launcher` gives it `call` (Go), `log`, `run`, `t`, `store` and
 `addStrings`.
 
+**Linking apps:** any element with `data-app="app-servers"` opens that app. To open something inside it, add
+`data-msg='{...}'` (JSON), or call `parent.launcher.open("app-servers", {...})`. The other app gets the message in
+its own `function onOpen(msg)`. See the button in `ui/apps/packages/`, which adds a row in `ui/apps/servers/`.
+
 To preview in a browser, run `python -m http.server` in this folder and open `http://localhost:8000/ui/`. Without
 the Go side, `app.js` uses a small mock backend, so pages and animations can be tweaked in a browser.
 Run the exe with `--debug` to get DevTools (F12) inside the real window.

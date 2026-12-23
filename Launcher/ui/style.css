@@ -22,7 +22,8 @@ code { direction: ltr; unicode-bidi: isolate; overflow-wrap: anywhere; }
 code { font-family: Consolas, "Lucida Console", monospace; background: #fff8; padding: 0 3px; border-radius: 2px; }
 
 .window { height: 100%; display: flex; flex-direction: column; background: var(--face);
-  border: 1px solid var(--luna-4); border-radius: 8px 8px 0 0; overflow: hidden; }
+  border: 1px solid var(--luna-4); border-radius: 8px 8px 0 0;
+  overflow: clip; } /* not hidden: minimized apps sit below the taskbar, and a script could scroll to them */
 
 /* ---------- Title bar ---------- */
 .titlebar { position: relative; height: 32px; flex: none; display: flex; align-items: center;
@@ -255,7 +256,22 @@ a.pill:hover { text-decoration: underline; }
 .clock b { font-weight: normal; }
 .clock small { font-size: 9px; opacity: .9; }
 
+/* ---------- Message box ---------- */
+.msgbox { padding: 0; min-width: 300px; max-width: 90%; border: 3px solid var(--luna-3); border-top: 0; border-radius: 8px 8px 0 0;
+  background: var(--face); color: var(--text); box-shadow: 3px 3px 10px #000a; user-select: none; zoom: var(--zoom, 1); outline: none; }
+.msgbox[open] { animation: menuIn .16s var(--ease); }
+/* The old "Turn off computer" look: a checkerboard of black and gray see-through pixels. */
+.msgbox::backdrop { background: repeating-conic-gradient(#000000b8 0 25%, #60606080 0 50%) 0 0 / 4px 4px; }
+.msgbox-title { padding: 6px 10px; font: bold 13px "Trebuchet MS", Tahoma, sans-serif; color: #fff; text-shadow: 1px 1px #0a1f64;
+  background: linear-gradient(180deg, var(--luna-2) 0%, var(--luna-1) 12%, var(--luna-3) 55%, var(--luna-1) 88%, var(--luna-4) 100%); }
+.msgbox-body { display: flex; align-items: center; gap: 14px; padding: 18px 18px 14px; }
+.msgbox-body p { margin: 0; line-height: 1.45; }
+.msgbox-ico { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%;
+  font: bold 22px "Trebuchet MS", Tahoma, sans-serif; color: #1d4fd0; background: radial-gradient(circle at 35% 30%, #fff 40%, #cfdcf7);
+  border: 1px solid #8ca6d8; box-shadow: 1px 2px 2px #0004; }
+.msgbox-btns { display: flex; justify-content: center; gap: 8px; padding: 0 18px 14px; }
+
 /* Drop target for dragging RisingEagle.exe from Explorer. */
 #page-dup.dropping { outline: 2px dashed #2a8a3e; outline-offset: -6px; background: #e9f7ec80; }
-#dupExe.flash { animation: flash 1s var(--ease); }
+#dupExe.flash, .xplist tr.flash td { animation: flash 1s var(--ease); }
 @keyframes flash { from { background: #b7f5c4; box-shadow: 0 0 0 4px #3cff6b55; } }

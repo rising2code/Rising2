@@ -11,7 +11,7 @@
   <p class="hint" data-i18n="sample.sample"></p>
   <div class="sunken list"><table class="xplist">
     <thead><tr><th data-i18n="servers.name"></th><th data-i18n="servers.map"></th><th data-i18n="servers.players"></th></tr></thead>
-    <tbody>
+    <tbody id="list">
       <tr><td>Example server 1</td><td>Example map A</td><td><bdi dir="ltr">12 / 32</bdi></td></tr>
       <tr><td>Example server 2</td><td>Example map B</td><td><bdi dir="ltr">3 / 16</bdi></td></tr>
     </tbody></table></div>
@@ -22,6 +22,24 @@ parent.launcher.addStrings({
   he: { "servers.name": "שם", "servers.map": "מפה", "servers.players": "שחקנים", "servers.join": "הצטרף" },
   en: { "servers.name": "Name", "servers.map": "Map", "servers.players": "Players", "servers.join": "Join" },
 });
+
+// Other apps can open this one with { add: { name, map, players } }.
+function onOpen({ add }) {
+  if (!add) return;
+  const list = document.getElementById("list");
+  let row = [...list.rows].find((r) => r.cells[0].textContent === add.name);
+  if (!row) {
+    row = list.insertRow();
+    row.insertCell().textContent = add.name;
+    row.insertCell().textContent = add.map;
+    const players = document.createElement("bdi");
+    players.dir = "ltr";
+    players.textContent = add.players;
+    row.insertCell().append(players);
+  }
+  row.scrollIntoView({ block: "nearest" });
+  row.classList.remove("flash"); void row.offsetWidth; row.classList.add("flash"); // also when it was already there
+}
 </script>
 </body>
 </html>

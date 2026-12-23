@@ -178,7 +178,10 @@ document.addEventListener("mousedown", (e) => {
   if (e.target.closest("#titlebar") && !e.target.closest("button")) call("win.drag", "move");
 });
 $("#btnMin").onclick = () => call("win.minimize");
-$("#btnClose").onclick = () => { store.flush(); call("win.close"); };
+const exitBox = $("#exitBox");
+$("#btnClose").onclick = () => exitBox.showModal(); // Esc or No closes it
+$("#exitNo").onclick = () => exitBox.close();
+$("#exitYes").onclick = () => { store.flush(); call("win.close"); };
 onAll("contextmenu", (e) => e.preventDefault());
 
 // Text size: CSS zoom re-flows the layout (unlike transform: scale). Applies to the apps
@@ -214,6 +217,14 @@ onAll("click", (e) => {
   e.preventDefault();
   if (e.detail > 1) return; // a double click opens it once
   call("open.url", a.dataset.url).catch(logErr);
+});
+
+// Any element with data-app opens that app, and data-msg (JSON) is handed to it: see openApp.
+onAll("click", (e) => {
+  const a = e.target.closest("[data-app]");
+  if (!a) return;
+  e.preventDefault();
+  openApp(a.dataset.app, a.dataset.msg && JSON.parse(a.dataset.msg));
 });
 
 // Ripple on every button.
@@ -268,11 +279,11 @@ onAll("pointerdown", (e) => {
 // a link: the icon opens it in the default browser.
 const APPS = [
   { id: "app-rising2", ico: "icons/Rising2.ico", name: "task.rising2", page: "apps/rising2/index.html" },
-  { id: "app-reutils", ico: "icons/RE2_Utils.ico", name: "task.reutils" },
+  { id: "discord", ico: "icons/discord.ico", name: "task.discord", url: "https://discord.gg/aABJeW3SUH" },
   { id: "app-packages", ico: "icons/package.ico", name: "sample.packages", page: "apps/packages/index.html" },
   { id: "app-servers", ico: "icons/server.ico", name: "sample.servers", page: "apps/servers/index.html" },
+  { id: "app-reutils", ico: "icons/RE2_Utils.ico", name: "task.reutils", onOpen: (m) => show(m.page) }, // openApp("app-reutils", { page: "dup" })
   { id: "app-terminal", ico: "icons/terminal.ico", name: "task.terminal" },
-  { id: "discord", ico: "icons/discord.ico", name: "task.discord", url: "https://discord.gg/aABJeW3SUH" },
 ];
 const task = $("#task");
 const icoHtml = (a) => `<img src="${a.ico}" alt="" draggable="false">`;
@@ -281,7 +292,7 @@ $("#icons").innerHTML = APPS.map((a) => `<button class="icon" ${a.url ? `data-ur
 
 // What app pages can use: const { call, log } = parent.launcher;
 window.launcher = {
-  call, log, logErr, run, t, store,
+  call, log, logErr, run, t, store, open: openApp,
   // An app's own texts: addStrings({ he: { "my.key": "…" }, en: { … } }), then data-i18n or t() finds them.
   addStrings(s) { for (const lang in s) Object.assign(I18N[lang], s[lang]); },
 };
@@ -296,14 +307,26 @@ function loadPage(app) {
   if (!app.page || el.firstChild) return;
   const frame = document.createElement("iframe");
   frame.src = app.page;
-  let doc = null;
+  let doc = null, loaded;
+  app.ready = new Promise((done) => (loaded = done));
   frame.onload = () => { // runs again if the page reloads, with a new document
     if (doc) docs.splice(docs.indexOf(doc), 1);
     docs.push((doc = frame.contentDocument));
     everywhere.forEach(([type, fn]) => doc.addEventListener(type, fn));
     applyI18n();
+    loaded();
   };
   el.append(frame);
+}
+// Open an app and, if there is a msg, hand it over: the app's page gets it in its own
+// function onOpen(msg), once it has loaded. What a msg can hold is up to that app.
+async function openApp(id, msg) {
+  const app = APPS.find((a) => a.id === id);
+  setApp(id);
+  if (!msg) return;
+  await app.ready;
+  const onOpen = app.page ? document.getElementById(id).firstChild.contentWindow.onOpen : app.onOpen;
+  onOpen?.(msg);
 }
 
 function setApp(id, open = true) {
@@ -313,7 +336,7 @@ function setApp(id, open = true) {
   $$(".icon").forEach((el) => el.classList.toggle("selected", el.dataset.open === id));
   if (open && id === "app-terminal") balloon("");
   task.hidden = false;
-  task.dataset.app = id;
+  task.dataset.current = id;
   task.classList.toggle("active", open);
   task.querySelector(".task-ico").innerHTML = icoHtml(cur);
   const name = task.querySelector(".task-name");
@@ -321,7 +344,7 @@ function setApp(id, open = true) {
   name.textContent = task.title = t(cur.name);
 }
 $$(".icon[data-open]").forEach((b) => (b.onclick = () => setApp(b.dataset.open)));
-task.onclick = () => setApp(task.dataset.app, !task.classList.contains("active"));
+task.onclick = () => setApp(task.dataset.current, !task.classList.contains("active"));
 
 // Tray: the network icon is only decoration, a random other frame every second.
 // The images are kept, so changing them never reloads or flickers.

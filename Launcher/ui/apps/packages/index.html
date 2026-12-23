@@ -16,12 +16,16 @@
       <tr><td>Example sound pack</td><td>0.9.1</td><td>12 MB</td></tr>
       <tr><td>Example skin pack</td><td>2.0.0</td><td>31 MB</td></tr>
     </tbody></table></div>
-  <div class="row"><button class="btn primary" data-i18n="packages.install"></button></div>
+  <div class="row"><button class="btn primary" data-i18n="packages.install"></button>
+    <!-- A link into another app: opens Servers and hands it data-msg (its onOpen). -->
+    <button class="btn" data-app="app-servers" data-i18n="packages.addServer"
+      data-msg='{"add": {"name": "Example server 3", "map": "Example map C", "players": "0 / 32"}}'></button>
+  </div>
 </main>
 <script>
 parent.launcher.addStrings({
-  he: { "packages.name": "שם", "packages.version": "גרסה", "packages.size": "גודל", "packages.install": "התקן" },
-  en: { "packages.name": "Name", "packages.version": "Version", "packages.size": "Size", "packages.install": "Install" },
+  he: { "packages.name": "שם", "packages.version": "גרסה", "packages.size": "גודל", "packages.install": "התקן", "packages.addServer": "הוסף את Example server 3 לשרתים" },
+  en: { "packages.name": "Name", "packages.version": "Version", "packages.size": "Size", "packages.install": "Install", "packages.addServer": "Add Example server 3 to Servers" },
 });
 </script>
 </body>

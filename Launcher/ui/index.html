@@ -157,6 +157,15 @@
     </div>
   </footer>
 </div>
+<!-- Asked by the window's close button. The dithered background is its ::backdrop (style.css). -->
+<dialog class="msgbox" id="exitBox" aria-labelledby="exitText">
+  <div class="msgbox-title" data-i18n="exit.title"></div>
+  <div class="msgbox-body"><span class="msgbox-ico" aria-hidden="true">?</span><p id="exitText" data-i18n="exit.text"></p></div>
+  <div class="msgbox-btns">
+    <button class="btn" id="exitYes" data-i18n="exit.yes"></button>
+    <button class="btn" id="exitNo" data-i18n="exit.no" autofocus></button>
+  </div>
+</dialog>
 <script src="settings.js"></script> <!-- made by Go: the saved settings -->
 <script src="i18n.js"></script>
 <script src="app.js"></script>

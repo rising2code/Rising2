@@ -41,9 +41,10 @@ const I18N = {
     "links.tip": "פתח את {url}", "links.fetching": "מוריד קישורים של הקהילה",
     "links.updated": "הקישורים עודכנו.", "links.fallback": "אין חיבור, מוצגים הקישורים המובנים ({err})",
 
+    "exit.title": "יציאה", "exit.text": "בטוח שרוצים לצאת מהכול?", "exit.yes": "כן", "exit.no": "לא",
     "task.rising2": "Rising2", "task.reutils": "RE_Utils", "task.terminal": "מסוף", "task.discord": "Discord",
     "sample.packages": "חבילות", "sample.servers": "שרתים",
-    "sample.sample": "אפליקציה לדוגמה עם נתונים מומצאים. הכפתורים לא עושים דבר.",
+    "sample.sample": "אפליקציה לדוגמה עם נתונים מומצאים. 'התקן' ו'הצטרף' עדיין לא עושים דבר.",
     "net.tip": "חיבור מקומי",
     "con.boot": "RISING2 LAUNCHER // מאתחל", "con.ready": "WebView2 {v} תקין · hosts: {path}",
     "con.zoom": "גודל טקסט {pct}%", "con.lang": "השפה הוחלפה לעברית", "con.bootFail": "האתחול נכשל: {err}",
@@ -97,9 +98,10 @@ const I18N = {
     "links.tip": "Open {url}", "links.fetching": "Fetching community links",
     "links.updated": "Links updated.", "links.fallback": "Offline, showing built-in links ({err})",
 
+    "exit.title": "Exit", "exit.text": "Are you sure you want to exit from everything?", "exit.yes": "Yes", "exit.no": "No",
     "task.rising2": "Rising2", "task.reutils": "RE_Utils", "task.terminal": "Terminal", "task.discord": "Discord",
     "sample.packages": "Packages", "sample.servers": "Servers",
-    "sample.sample": "Sample app with made-up data. The buttons do nothing.",
+    "sample.sample": "Sample app with made-up data. Install and Join don't do anything yet.",
     "net.tip": "Local Area Connection",
     "con.boot": "RISING2 LAUNCHER // booting", "con.ready": "WebView2 {v} OK · hosts: {path}",
     "con.zoom": "Text size {pct}%", "con.lang": "Language switched to English", "con.bootFail": "BOOT FAILED: {err}",

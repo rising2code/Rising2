@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body class="frame">
+<!-- SAMPLE app with made-up data: a placeholder until the real one exists. -->
+<main class="demo">
+  <h1 data-i18n="sample.packages"></h1>
+  <p class="hint" data-i18n="sample.sample"></p>
+  <div class="sunken list"><table class="xplist">
+    <thead><tr><th data-i18n="packages.name"></th><th data-i18n="packages.version"></th><th data-i18n="packages.size"></th></tr></thead>
+    <tbody>
+      <tr><td>Example map pack</td><td>1.2.0</td><td>48 MB</td></tr>
+      <tr><td>Example sound pack</td><td>0.9.1</td><td>12 MB</td></tr>
+      <tr><td>Example skin pack</td><td>2.0.0</td><td>31 MB</td></tr>
+    </tbody></table></div>
+  <div class="row"><button class="btn primary" data-i18n="packages.install"></button></div>
+</main>
+<script>
+parent.launcher.addStrings({
+  he: { "packages.name": "שם", "packages.version": "גרסה", "packages.size": "גודל", "packages.install": "התקן" },
+  en: { "packages.name": "Name", "packages.version": "Version", "packages.size": "Size", "packages.install": "Install" },
+});
+</script>
+</body>
+</html>

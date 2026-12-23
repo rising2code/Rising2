@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"embed"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,12 +17,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-//go:embed ui data
-var assets embed.FS
-
 const (
 	appTitle      = "Rising2 Launcher"
-	winW, winH    = 760, 540 // in 96-DPI pixels
+	winW, winH    = 912, 648 // in 96-DPI pixels
 	minW, minH    = 600, 470
 	webview2Page  = "https://developer.microsoft.com/microsoft-edge/webview2/"
 	createNoWindw = 0x08000000
@@ -58,10 +53,19 @@ func main() {
 	hwnd := uintptr(w.Window())
 	dpi := windowDPI(hwnd)
 	w.SetSize(int(minW*dpi/96), int(minH*dpi/96), webview2.HintMin) // before makeFrameless: it touches the style
-	makeFrameless(hwnd, dpi)
-	bindBridge(w, hwnd)
+	exe, _ := os.Executable()
+	settings := LoadSettings(filepath.Join(filepath.Dir(exe), SettingsFile))
+	makeFrameless(hwnd, settings, func(err error) {
+		b, _ := json.Marshal(AsMsg(err))
+		w.Dispatch(func() { w.Eval("window.__settingsFailed && window.__settingsFailed(" + string(b) + ")") })
+	})
+	bindBridge(w, hwnd, settings)
 	enableFileDrop(w) // best effort: without it, typing or Browse… still work
-	w.SetHtml(page())
+	if !serveUI(w, settings) {
+		unsupported()
+		return
+	}
+	w.Navigate(uiHost + "ui/index.html")
 	w.Run()
 }
 
@@ -85,18 +89,6 @@ func unsupported() {
 	}
 }
 
-// page inlines style.css and app.js so the UI is one self-contained document.
-func page() string {
-	read := func(p string) string { b, _ := assets.ReadFile(p); return string(b) }
-	html := read("ui/index.html")
-	html = strings.Replace(html, `<link rel="stylesheet" href="style.css">`, "<style>"+read("ui/style.css")+"</style>", 1)
-	html = strings.Replace(html, `<script src="i18n.js"></script>`, "<script>"+read("ui/i18n.js")+"</script>", 1)
-	html = strings.Replace(html, `<script src="app.js"></script>`, "<script>"+read("ui/app.js")+"</script>", 1)
-	bg := base64.StdEncoding.EncodeToString([]byte(read("ui/bg.webp")))
-	html = strings.Replace(html, `url("bg.webp")`, `url("data:image/webp;base64,`+bg+`")`, 1)
-	return html
-}
-
 // ---------- JS bridge ----------
 //
 // go-webview2 runs bound functions on the UI thread, so a slow action (download, UAC
@@ -110,7 +102,7 @@ var dragCodes = map[string]uintptr{
 	"move": 2, "l": 10, "r": 11, "t": 12, "tl": 13, "tr": 14, "b": 15, "bl": 16, "br": 17,
 }
 
-func bindBridge(w webview2.WebView, hwnd uintptr) {
+func bindBridge(w webview2.WebView, hwnd uintptr, settings *Settings) {
 	// The page covers the whole window, so it tells us when the mouse goes down on the
 	// title bar or an edge, and Windows takes over the move/resize from there.
 	winOps := map[string]func(json.RawMessage){
@@ -125,14 +117,14 @@ func bindBridge(w webview2.WebView, hwnd uintptr) {
 			}
 		},
 	}
-	h := handlers(w, hwnd)
+	h := handlers(w, hwnd, settings)
 
 	w.Bind("__rpc", func(id int, method string, args json.RawMessage) {
 		if op, ok := winOps[method]; ok {
 			op(args)
 			return
 		}
-		go func() {
+		answer := func() {
 			var res any
 			var err error
 			if f, ok := h[method]; ok {
@@ -146,11 +138,17 @@ func bindBridge(w webview2.WebView, hwnd uintptr) {
 			}
 			b, _ := json.Marshal(payload)
 			w.Dispatch(func() { w.Eval(fmt.Sprintf("window.__rpcDone(%d,%s)", id, b)) })
-		}()
+		}
+		// Settings are saved right here, in order, so a save sent just before win.close is not lost.
+		if method == "settings.save" {
+			answer()
+			return
+		}
+		go answer()
 	})
 }
 
-func handlers(w webview2.WebView, hwnd uintptr) map[string]handler {
+func handlers(w webview2.WebView, hwnd uintptr, settings *Settings) map[string]handler {
 	hostsPath := filepath.Join(os.Getenv("SystemRoot"), "System32", "drivers", "etc", "hosts")
 
 	return map[string]handler{
@@ -163,11 +161,23 @@ func handlers(w webview2.WebView, hwnd uintptr) map[string]handler {
 			}
 			domains, _ := assets.ReadFile("data/hosts-domains.txt")
 			ver, _ := webviewloader.GetInstalledVersion()
+			var settingsErr any
+			if settings.Err != nil {
+				settingsErr = AsMsg(settings.Err)
+			}
 			return map[string]any{
 				"version": Version, "elevated": windows.GetCurrentProcessToken().IsElevated(),
 				"hostsPath": hostsPath, "domains": strings.Fields(string(domains)),
-				"info": info, "webview": ver,
+				"info": info, "webview": ver, "settingsErr": settingsErr,
 			}, nil
+		},
+
+		"settings.save": func(args json.RawMessage) (any, error) {
+			var changes map[string]string
+			if err := json.Unmarshal(args, &changes); err != nil {
+				return nil, err
+			}
+			return nil, settings.Update(changes)
 		},
 
 		"hosts.status": func(json.RawMessage) (any, error) {

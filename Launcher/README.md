@@ -22,9 +22,15 @@ On Windows 7/8.1 it shows a "not supported" message and exits.
 | Window, JS↔Go bridge, UAC helper | `main_windows.go` |
 | Raw Win32 calls (frameless window, UAC, file dialog) | `win32_windows.go` |
 | The actual work (hosts, duplicates, links), no Windows calls | `actions.go` + `actions_test.go` |
-| UI (XP look, Matrix title bar, ripples) | `ui/` |
+| Saved settings (YAML file next to the exe) | `settings.go` + `settings_test.go` |
+| UI (XP look, Matrix title bar, ripples) | `ui/`, one folder per app in `ui/apps/` |
+| Serving the UI from inside the exe | `assets.go` + `assets_test.go`, `serve_windows.go` |
 | Texts and default domain list | `data/` |
 | Exe icon + manifest | `winres/` |
+
+**Settings** (language, text size, last page, server IP, domains, game path, window position and
+size) are saved in `r2_saved_settings.yaml` next to the exe. Delete the file to reset. If it can't be read, the launcher says so in
+the Terminal app and leaves it alone.
 
 **Admin rights:** the launcher runs as a normal user. If Windows refuses a write (the hosts file, or a game
 folder under Program Files), it re-runs itself as admin for that one action (`--elevated <job.json>`). That
@@ -38,7 +44,7 @@ Needs only Docker:
 .\build.ps1
 ```
 
-This runs the tests and writes `dist/Rising2_Launcher.exe` (~7 MB, no installer, no runtime to ship).
+This runs the tests and writes `dist/Rising2_Launcher.exe` (~10 MB, no installer, no runtime to ship).
 
 **Version:** Go has no version file (like `package.json`), so `build.ps1` takes the version from git
 (`git describe`) and stamps it into the exe: the short commit hash (`ef7cbc3`), `v0.2.0` when the commit has a
@@ -47,7 +53,16 @@ uncommitted changes. A plain `docker build --output dist .` also works, but the 
 
 ## Working on the UI
 
-Open `ui/index.html` through any local web server (for example `python -m http.server` inside `ui/`). Without
+The UI is a normal website inside the exe. The window opens `http://rising2.localhost/ui/index.html`, and the
+launcher answers every request to that address from its own files. No port is opened and there is no size limit.
+Anything you put in `ui/` is built in, and pages load it by its relative path.
+
+**Adding an app:** create `ui/apps/<name>/index.html` (copy one of the samples) and add a line to `APPS` in
+`ui/app.js` (its icon goes in `ui/icons/`). The page opens in an iframe the first time its icon is clicked. Language, text size, ripples and
+`data-url` links work inside it, and `parent.launcher` gives it `call` (Go), `log`, `run`, `t`, `store` and
+`addStrings`.
+
+To preview in a browser, run `python -m http.server` in this folder and open `http://localhost:8000/ui/`. Without
 the Go side, `app.js` uses a small mock backend, so pages and animations can be tweaked in a browser.
 Run the exe with `--debug` to get DevTools (F12) inside the real window.
 

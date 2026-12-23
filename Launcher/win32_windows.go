@@ -5,6 +5,7 @@ package main
 import (
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"unicode/utf16"
 	"unsafe"
 
@@ -26,6 +27,8 @@ var (
 	procSetWindowRgn         = user32.NewProc("SetWindowRgn")
 	procCallWindowProc       = user32.NewProc("CallWindowProcW")
 	procGetDpiForWindow      = user32.NewProc("GetDpiForWindow") // Win10 1607+
+	procGetWindowRect        = user32.NewProc("GetWindowRect")
+	procMonitorFromRect      = user32.NewProc("MonitorFromRect")
 	procSystemParametersInfo = user32.NewProc("SystemParametersInfoW")
 	procCreateRectRgn        = gdi32.NewProc("CreateRectRgn")
 	procCreateRoundRectRgn   = gdi32.NewProc("CreateRoundRectRgn")
@@ -66,15 +69,20 @@ func windowDPI(hwnd uintptr) uintptr {
 var (
 	origWndProc uintptr
 	cornerR     uintptr
+	onMoved     func() // the user finished moving or resizing the window
 )
 
-// makeFrameless drops the native title bar (the HTML draws its own XP one) but keeps a
-// resizable frame, sizes the window for the monitor DPI, centers it and rounds the top
-// corners like XP Luna.
-func makeFrameless(hwnd uintptr, dpi uintptr) {
-	w, h := winW*dpi/96, winH*dpi/96
-	cornerR = 16 * dpi / 96
+type rect struct{ L, T, R, B int32 }
 
+func windowRect(hwnd uintptr) (r rect) {
+	procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
+	return r
+}
+
+// makeFrameless drops the native title bar (the HTML draws its own XP one) but keeps a
+// resizable frame, puts the window where it was last time and rounds the top corners like
+// XP Luna. Moves and resizes are saved; saveFailed hears about it if that doesn't work.
+func makeFrameless(hwnd uintptr, settings *Settings, saveFailed func(error)) {
 	const (
 		wsPopup, wsVisible, wsClipChildren = 0x80000000, 0x10000000, 0x02000000
 		wsSysMenu, wsMinimizeBox           = 0x00080000, 0x00020000
@@ -85,11 +93,62 @@ func makeFrameless(hwnd uintptr, dpi uintptr) {
 	origWndProc, _, _ = procSetWindowLongPtr.Call(hwnd, uintptr(wndProc), windows.NewCallback(framelessProc))
 	procSetWindowLongPtr.Call(hwnd, uintptr(style), wsPopup|wsVisible|wsClipChildren|wsSysMenu|wsMinimizeBox|wsThickFrame)
 
-	var work struct{ L, T, R, B int32 }
-	procSystemParametersInfo.Call(0x30 /*SPI_GETWORKAREA*/, 0, uintptr(unsafe.Pointer(&work)), 0)
-	x := int(work.L) + max(0, int(work.R-work.L)-int(w))/2
-	y := int(work.T) + max(0, int(work.B-work.T)-int(h))/2
-	procSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), w, h, 0x4|0x20|0x40) // NOZORDER|FRAMECHANGED|SHOWWINDOW
+	placeWindow(hwnd, settings)
+	last := windowRect(hwnd)
+	onMoved = func() {
+		r := windowRect(hwnd)
+		if r == last { // only a click on the title bar
+			return
+		}
+		last = r
+		dpi := int32(windowDPI(hwnd))
+		num := func(n int32) string { return strconv.Itoa(int(n)) }
+		err := settings.Update(map[string]string{
+			"window_x": num(r.L), "window_y": num(r.T), // screen pixels
+			"window_w": num((r.R - r.L) * 96 / dpi), "window_h": num((r.B - r.T) * 96 / dpi), // 96-DPI pixels
+		})
+		if err != nil {
+			saveFailed(err)
+		}
+	}
+}
+
+// placeWindow restores the saved position and size. Without them, or if that spot is no
+// longer on any screen (monitor unplugged), the window is centered on the main screen.
+func placeWindow(hwnd uintptr, settings *Settings) {
+	const noSize, noZOrder, frameChanged, showWindow = 0x1, 0x4, 0x20, 0x40
+	w, h := winW, winH
+	if sw, ok := settings.Int("window_w"); ok {
+		w = max(minW, sw)
+	}
+	if sh, ok := settings.Int("window_h"); ok {
+		h = max(minH, sh)
+	}
+	x, okX := settings.Int("window_x")
+	y, okY := settings.Int("window_y")
+	restore := okX && okY && titleOnScreen(x, y, w)
+	if restore {
+		// Go to the right monitor first: its DPI decides the size.
+		procSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), 0, 0, noSize|noZOrder)
+	}
+	dpi := int(windowDPI(hwnd))
+	cornerR = uintptr(16 * dpi / 96)
+	w, h = w*dpi/96, h*dpi/96
+	if !restore {
+		var work rect
+		procSystemParametersInfo.Call(0x30 /*SPI_GETWORKAREA*/, 0, uintptr(unsafe.Pointer(&work)), 0)
+		workW, workH := int(work.R-work.L), int(work.B-work.T)
+		w, h = min(w, workW), min(h, workH)
+		x, y = int(work.L)+(workW-w)/2, int(work.T)+(workH-h)/2
+	}
+	procSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), uintptr(w), uintptr(h), noZOrder|frameChanged|showWindow)
+}
+
+// titleOnScreen tells if enough of the title bar would be on some monitor to grab it.
+func titleOnScreen(x, y, w int) bool {
+	r := rect{int32(x + 100), int32(y + 10), int32(x + w - 100), int32(y + 20)}
+	mon, _, _ := procMonitorFromRect.Call(uintptr(unsafe.Pointer(&r)), 0 /*MONITOR_DEFAULTTONULL*/)
+	return mon != 0
 }
 
 // framelessProc sits in front of go-webview2's window procedure.
@@ -101,6 +160,8 @@ func framelessProc(hwnd, msg, wp, lp uintptr) uintptr {
 		}
 	case 0x0005: // WM_SIZE: re-cut the rounded corners for the new size
 		setRoundedRegion(hwnd, lp&0xFFFF, (lp>>16)&0xFFFF)
+	case 0x0232: // WM_EXITSIZEMOVE
+		onMoved()
 	}
 	r, _, _ := procCallWindowProc.Call(origWndProc, hwnd, msg, wp, lp)
 	return r

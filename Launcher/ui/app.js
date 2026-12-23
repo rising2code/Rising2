@@ -24,37 +24,54 @@ const rpc = (() => {
   };
 })();
 
-// Every backend call makes the tray network icon blink, like XP network activity.
-let inFlight = 0;
-function call(method, args = null) {
-  if (method.startsWith("win.")) return rpc(method, args);
-  inFlight++;
-  $("#trayNet").classList.add("busy");
-  return rpc(method, args).finally(() => {
-    if (--inFlight === 0) $("#trayNet").classList.remove("busy");
-  });
-}
+const call = rpc;
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
+// The shell and every app page that is open, for what must work in all of them.
+const docs = [document];
+const $all = (s) => docs.flatMap((d) => [...d.querySelectorAll(s)]);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+// Saved settings: Go keeps them in r2_saved_settings.yaml next to the exe (settings.go).
+// Changes are written after a short pause, so typing doesn't write on every key.
 const store = {
-  get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  data: { ...window.__settings }, changed: {}, timer: 0, failed: false,
+  get(k, d) { return this.data[k] ?? d; },
+  set(k, v) {
+    if (this.data[k] === String(v)) return;
+    this.data[k] = this.changed[k] = String(v);
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.flush(), 300);
+  },
+  flush() {
+    if (!this.timer) return;
+    clearTimeout(this.timer);
+    this.timer = 0;
+    rpc("settings.save", this.changed).catch((e) => this.fail(e)); // Go merges them into the file
+    this.changed = {};
+  },
+  fail(e) { if (!this.failed) logErr(e); this.failed = true; }, // say it once
 };
+window.__settingsFailed = (msg) => store.fail(new Error(t(msg))); // Go: the window position couldn't be saved
 const root = document.documentElement;
+
+// Like document.addEventListener, but also hears events inside the app pages (iframes).
+const everywhere = [];
+function onAll(type, fn) {
+  everywhere.push([type, fn]);
+  docs.forEach((d) => d.addEventListener(type, fn));
+}
 
 // ---------- Language ----------
 // Values that only exist at runtime but appear inside translated hints.
 const htmlVars = { path: "hosts" };
 
 function applyI18n() {
-  root.lang = LANG;
-  root.dir = LANG === "he" ? "rtl" : "ltr";
-  $$("[data-i18n]").forEach((el) => (el.textContent = t(el.dataset.i18n)));
-  $$("[data-i18n-title]").forEach((el) => (el.title = t(el.dataset.i18nTitle)));
+  docs.forEach((d) => Object.assign(d.documentElement, { lang: LANG, dir: LANG === "he" ? "rtl" : "ltr" }));
+  $all("[data-i18n]").forEach((el) => (el.textContent = t(el.dataset.i18n)));
+  $all("[data-i18n-title]").forEach((el) => (el.title = t(el.dataset.i18nTitle)));
   // Text with {placeholders} that become <code> (paths, file names stay LTR).
-  $$("[data-i18n-html]").forEach((el) => {
+  $all("[data-i18n-html]").forEach((el) => {
     const vars = { ...htmlVars, ...JSON.parse(el.dataset.vars || "{}") };
     const raw = I18N[LANG][el.dataset.i18nHtml] ?? I18N.en[el.dataset.i18nHtml];
     el.innerHTML = esc(raw).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? `<code>${esc(vars[k])}</code>` : m));
@@ -63,7 +80,7 @@ function applyI18n() {
   $("#langName").textContent = t("lang." + LANG);
   $("#langBar").title = t("lang.tip");
   $$("#langMenu [data-lang]").forEach((b) => b.setAttribute("aria-checked", b.dataset.lang === LANG));
-  renderWho(); renderHostsPill(); renderLinksPill(); tick(); syncOnline();
+  renderWho(); renderHostsPill(); renderLinksPill(); tick();
   if (currentInfo) showInfo(currentInfo, false);
 }
 
@@ -85,29 +102,41 @@ $$("#langMenu [data-lang]").forEach((b) => (b.onclick = () => {
   langMenuOpen(false);
   if (b.dataset.lang !== LANG) setLang(b.dataset.lang);
 }));
-document.addEventListener("mousedown", (e) => { if (!e.target.closest?.(".langwrap")) langMenuOpen(false); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") langMenuOpen(false); });
+onAll("mousedown", (e) => { if (!e.target.closest?.(".langwrap")) langMenuOpen(false); });
+onAll("keydown", (e) => { if (e.key === "Escape") langMenuOpen(false); });
 
-// ---------- Hacker console ----------
+// ---------- Hacker console (Terminal app) ----------
+// Lines with a kind (ok, warn, err) also pop up as a balloon if the Terminal isn't open.
 const consoleEl = $("#console");
 let typing = Promise.resolve();
 function log(text, kind = "") {
+  if (kind && $("#app-terminal").classList.contains("minimized")) balloon(text);
   typing = typing.then(() => new Promise((done) => {
     $$(".console .cursor").forEach((c) => c.classList.remove("cursor"));
     const line = document.createElement("div");
     line.className = kind + " cursor";
     consoleEl.append(line);
-    while (consoleEl.children.length > 5) consoleEl.firstChild.remove();
+    while (consoleEl.children.length > 200) consoleEl.firstChild.remove();
     const full = "> " + text;
     let i = 0;
     const step = () => {
       i = Math.min(full.length, i + 3);
       line.textContent = full.slice(0, i);
+      consoleEl.scrollTop = consoleEl.scrollHeight;
       i < full.length ? setTimeout(step, 12) : done();
     };
     step();
   }));
 }
+let balloonTimer = 0;
+function balloon(text) {
+  const b = $("#balloon");
+  b.hidden = !text;
+  b.textContent = text;
+  clearTimeout(balloonTimer);
+  balloonTimer = setTimeout(() => (b.hidden = true), 8000);
+}
+$("#balloon").onclick = () => setApp("app-terminal");
 const logErr = (e) => log(t("con.error", { err: e.message }), "err");
 
 // Run an action with a busy button and console output. fn may return a Go Msg.
@@ -117,7 +146,7 @@ async function run(btn, label, fn) {
   log(label + " …");
   try {
     const msg = await fn();
-    if (msg) log(t(msg));
+    if (msg) log(t(msg), typeof msg === "object" ? "ok" : ""); // Go answers with a Msg object
     return true;
   } catch (e) {
     logErr(e);
@@ -149,25 +178,27 @@ document.addEventListener("mousedown", (e) => {
   if (e.target.closest("#titlebar") && !e.target.closest("button")) call("win.drag", "move");
 });
 $("#btnMin").onclick = () => call("win.minimize");
-$("#btnClose").onclick = () => call("win.close");
-document.addEventListener("contextmenu", (e) => e.preventDefault());
+$("#btnClose").onclick = () => { store.flush(); call("win.close"); };
+onAll("contextmenu", (e) => e.preventDefault());
 
-// Text size: CSS zoom re-flows the layout (unlike transform: scale). Applies to the app,
-// console and taskbar; the title bar stays put.
+// Text size: CSS zoom re-flows the layout (unlike transform: scale). Applies to the apps
+// and taskbar; the title bar stays put.
+const BASE_ZOOM = 1.1; // what the user sees as 100%
 const ZOOMS = [0.8, 0.9, 1, 1.1, 1.25, 1.4, 1.6];
 let zoomIdx = ZOOMS.indexOf(parseFloat(store.get("zoom", "1")));
 if (zoomIdx < 0) zoomIdx = ZOOMS.indexOf(1);
 function setZoom(i, announce = true) {
   zoomIdx = Math.min(ZOOMS.length - 1, Math.max(0, i));
-  root.style.setProperty("--zoom", ZOOMS[zoomIdx]);
-  store.set("zoom", ZOOMS[zoomIdx]);
+  root.style.setProperty("--zoom", ZOOMS[zoomIdx] * BASE_ZOOM);
   $("#btnZoomOut").disabled = zoomIdx === 0;
   $("#btnZoomIn").disabled = zoomIdx === ZOOMS.length - 1;
-  if (announce) log(t("con.zoom", { pct: Math.round(ZOOMS[zoomIdx] * 100) }));
+  if (!announce) return;
+  store.set("zoom", ZOOMS[zoomIdx]);
+  log(t("con.zoom", { pct: Math.round(ZOOMS[zoomIdx] * 100) }));
 }
 $("#btnZoomOut").onclick = () => setZoom(zoomIdx - 1);
 $("#btnZoomIn").onclick = () => setZoom(zoomIdx + 1);
-document.addEventListener("keydown", (e) => {
+onAll("keydown", (e) => {
   if (!e.ctrlKey) return;
   const step = { "=": 1, "+": 1, "-": -1, "0": 0 }[e.key];
   if (step === undefined) return;
@@ -177,15 +208,16 @@ document.addEventListener("keydown", (e) => {
 setZoom(zoomIdx, false);
 
 // Any element with data-url opens in the default browser.
-document.addEventListener("click", (e) => {
+onAll("click", (e) => {
   const a = e.target.closest("[data-url]");
   if (!a) return;
   e.preventDefault();
+  if (e.detail > 1) return; // a double click opens it once
   call("open.url", a.dataset.url).catch(logErr);
 });
 
 // Ripple on every button.
-document.addEventListener("pointerdown", (e) => {
+onAll("pointerdown", (e) => {
   const b = e.target.closest(".btn, .nav, .tab");
   if (!b || b.disabled) return;
   const r = b.getBoundingClientRect();
@@ -230,40 +262,82 @@ document.addEventListener("pointerdown", (e) => {
 // ---------- Taskbar ----------
 // One app at a time. A desktop icon makes its app the current one; the task button
 // minimizes and restores whichever app is current. Minimized apps keep their state.
+// At start no app is open and there is no task button.
+// An app is either a panel in index.html (its id), or has a page of its own in ui/apps/,
+// shown in an iframe that loads the first time the app is opened. With a url it is only
+// a link: the icon opens it in the default browser.
 const APPS = [
-  { id: "app-reutils", ico: "🛡️", name: "task.reutils" },
-  { id: "app-packages", ico: "📦", name: "sample.packages" },
-  { id: "app-servers", ico: "🌐", name: "sample.servers" },
-  { id: "app-notepad", ico: "📝", name: "sample.notepad" },
+  { id: "app-rising2", ico: "icons/Rising2.ico", name: "task.rising2", page: "apps/rising2/index.html" },
+  { id: "app-reutils", ico: "icons/RE2_Utils.ico", name: "task.reutils" },
+  { id: "app-packages", ico: "icons/package.ico", name: "sample.packages", page: "apps/packages/index.html" },
+  { id: "app-servers", ico: "icons/server.ico", name: "sample.servers", page: "apps/servers/index.html" },
+  { id: "app-terminal", ico: "icons/terminal.ico", name: "task.terminal" },
+  { id: "discord", ico: "icons/discord.ico", name: "task.discord", url: "https://discord.gg/CkJ343DFm" },
 ];
 const task = $("#task");
-$("#icons").innerHTML = APPS.map((a) => `<button class="icon" data-open="${a.id}">
-  <span class="icon-pic" aria-hidden="true">${a.ico}</span><span class="icon-name" data-i18n="${a.name}">${t(a.name)}</span></button>`).join("");
+const icoHtml = (a) => `<img src="${a.ico}" alt="" draggable="false">`;
+$("#icons").innerHTML = APPS.map((a) => `<button class="icon" ${a.url ? `data-url="${a.url}"` : `data-open="${a.id}"`}>
+  <span class="icon-pic" aria-hidden="true">${icoHtml(a)}</span><span class="icon-name" data-i18n="${a.name}">${t(a.name)}</span></button>`).join("");
+
+// What app pages can use: const { call, log } = parent.launcher;
+window.launcher = {
+  call, log, logErr, run, t, store,
+  // An app's own texts: addStrings({ he: { "my.key": "…" }, en: { … } }), then data-i18n or t() finds them.
+  addStrings(s) { for (const lang in s) Object.assign(I18N[lang], s[lang]); },
+};
+APPS.filter((a) => a.page).forEach((a) => {
+  const el = document.createElement("div");
+  el.className = "body app minimized";
+  el.id = a.id;
+  $("#app-terminal").before(el);
+});
+function loadPage(app) {
+  const el = document.getElementById(app.id);
+  if (!app.page || el.firstChild) return;
+  const frame = document.createElement("iframe");
+  frame.src = app.page;
+  let doc = null;
+  frame.onload = () => { // runs again if the page reloads, with a new document
+    if (doc) docs.splice(docs.indexOf(doc), 1);
+    docs.push((doc = frame.contentDocument));
+    everywhere.forEach(([type, fn]) => doc.addEventListener(type, fn));
+    applyI18n();
+  };
+  el.append(frame);
+}
 
 function setApp(id, open = true) {
   const cur = APPS.find((a) => a.id === id);
+  if (open) loadPage(cur);
   $$(".app").forEach((el) => el.classList.toggle("minimized", !(open && el.id === id)));
   $$(".icon").forEach((el) => el.classList.toggle("selected", el.dataset.open === id));
+  if (open && id === "app-terminal") balloon("");
+  task.hidden = false;
   task.dataset.app = id;
   task.classList.toggle("active", open);
-  task.querySelector(".task-ico").textContent = cur.ico;
+  task.querySelector(".task-ico").innerHTML = icoHtml(cur);
   const name = task.querySelector(".task-name");
   name.dataset.i18n = task.dataset.i18nTitle = cur.name; // so a language change updates it too
   name.textContent = task.title = t(cur.name);
 }
-$$(".icon").forEach((b) => (b.onclick = () => setApp(b.dataset.open)));
+$$(".icon[data-open]").forEach((b) => (b.onclick = () => setApp(b.dataset.open)));
 task.onclick = () => setApp(task.dataset.app, !task.classList.contains("active"));
-setApp("app-reutils");
 
-// Tray: network status and a clock stuck in November 2007 (time is real).
-function syncOnline() {
-  const net = $("#trayNet");
-  net.classList.toggle("offline", !navigator.onLine);
-  net.title = t(navigator.onLine ? "net.on" : "net.off");
+// Tray: the network icon is only decoration, a random other frame every second.
+// The images are kept, so changing them never reloads or flickers.
+const netFrames = [3048, 3049, 3050, 3051, 3052, 3053, 3057, 3058].map((n) => {
+  const img = new Image();
+  img.src = `icons/mini_net_anim/pnidui_${n}.ico`;
+  return img;
+});
+function netStep() {
+  const others = netFrames.filter((f) => !f.isConnected);
+  $("#trayNet").replaceChildren(others[Math.floor(Math.random() * others.length)]);
 }
-addEventListener("online", syncOnline);
-addEventListener("offline", syncOnline);
+netStep();
+setInterval(netStep, 1000);
 
+// The clock is stuck in November 2007 (time is real).
 function tick() {
   const now = new Date();
   const then = new Date(2007, 10, Math.min(now.getDate(), 30), now.getHours(), now.getMinutes());
@@ -276,12 +350,12 @@ setInterval(tick, 5000);
 
 // ---------- Navigation ----------
 function show(page) {
+  if (!document.getElementById("page-" + page)) page = "hosts";
   $$(".nav").forEach((n) => n.classList.toggle("active", n.dataset.page === page));
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === "page-" + page));
-  store.set("page", page);
   if (page === "links" && !linksState) loadLinks();
 }
-$$(".nav").forEach((n) => (n.onclick = () => show(n.dataset.page)));
+$$(".nav").forEach((n) => (n.onclick = () => { show(n.dataset.page); store.set("page", n.dataset.page); }));
 
 let boot = null; // app.boot answer
 function renderWho() {
@@ -296,11 +370,12 @@ let defaultDomains = [];
 const ipInput = $("#customIP");
 const ipMode = () => $("input[name=ipmode]:checked").value;
 function syncIP() { ipInput.classList.toggle("on", ipMode() === "custom"); }
-$$("input[name=ipmode]").forEach((r) => (r.onchange = syncIP));
+$$("input[name=ipmode]").forEach((r) => (r.onchange = () => { syncIP(); store.set("ipmode", ipMode()); }));
 ipInput.addEventListener("input", () => {
   $("input[value=custom]").checked = true;
   syncIP();
   store.set("ip", ipInput.value.trim());
+  store.set("ipmode", "custom");
 });
 $("#domains").addEventListener("input", (e) => store.set("domains", e.target.value));
 $("#resetDomains").onclick = (e) => {
@@ -350,13 +425,13 @@ $("#btnPick").onclick = async () => {
 // Drag & drop from Explorer. The browser would download the file, so stop that
 // everywhere. A page only knows a file's name; Go reads the full path from the File
 // object (filedrop_windows.go) and calls window.__dropped(path).
-document.addEventListener("dragover", (e) => {
+onAll("dragover", (e) => {
   e.preventDefault();
   e.dataTransfer.dropEffect = e.target.closest("#page-dup") ? "copy" : "none";
   $("#page-dup").classList.toggle("dropping", !!e.target.closest("#page-dup"));
 });
 document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) $("#page-dup").classList.remove("dropping"); });
-document.addEventListener("drop", (e) => {
+onAll("drop", (e) => {
   e.preventDefault();
   $("#page-dup").classList.remove("dropping");
   const file = e.dataTransfer.files[0];
@@ -517,12 +592,13 @@ $("#btnLinks").onclick = loadLinks;
     infoTexts = boot.info;
     $("#domains").value = store.get("domains", "") || defaultDomains.join("\n");
     ipInput.value = store.get("ip", "");
-    if (ipInput.value) { $("input[value=custom]").checked = true; syncIP(); }
+    if (store.get("ipmode") === "custom") { $("input[value=custom]").checked = true; syncIP(); }
     dupExe.value = store.get("exe", "");
     currentInfo = "exe-args.txt";
     applyI18n();
     show(store.get("page", "hosts"));
     log(t("con.ready", { v: boot.webview, path: boot.hostsPath }));
+    if (boot.settingsErr) { store.failed = true; log(t(boot.settingsErr), "err"); }
     hostsStatus();
   } catch (e) {
     log(t("con.bootFail", { err: e.message }), "err");

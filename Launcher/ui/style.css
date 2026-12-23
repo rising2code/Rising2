@@ -15,7 +15,7 @@ html[data-edge=l] *, html[data-edge=r] * { cursor: ew-resize !important; }
 html[data-edge=t] *, html[data-edge=b] * { cursor: ns-resize !important; }
 html[data-edge=tl] *, html[data-edge=br] * { cursor: nwse-resize !important; }
 html[data-edge=tr] *, html[data-edge=bl] * { cursor: nesw-resize !important; }
-.body, .console, .taskbar { zoom: var(--zoom, 1); }
+.body, .taskbar, .balloon { zoom: var(--zoom, 1); }
 html[lang=he] h1, html[lang=he] .title, html[lang=he] .links h2 { font-family: Tahoma, sans-serif; }
 /* LTR islands inside Hebrew text: paths, IPs, file names. */
 code { direction: ltr; unicode-bidi: isolate; }
@@ -35,7 +35,7 @@ code { font-family: Consolas, "Lucida Console", monospace; background: #fff8; pa
                             mask-image: linear-gradient(270deg, transparent 0, #000 45%, #000 80%, transparent 100%); }
 .title { position: relative; display: flex; align-items: center; gap: 6px; padding-inline-start: 8px; flex: 1;
   font: bold 13px "Trebuchet MS", Tahoma, sans-serif; color: #fff; text-shadow: 1px 1px #0a1f64; pointer-events: none; }
-.logo { font-size: 15px; filter: drop-shadow(0 0 2px #fff8); }
+.logo { width: 20px; height: 20px; filter: drop-shadow(0 0 2px #fff8); }
 .ver { font-weight: normal; font-size: 11px; opacity: .8; }
 .caption-btns { position: relative; display: flex; gap: 2px; padding-inline-end: 5px; }
 .cap { width: 21px; height: 21px; border: 1px solid #fff; border-radius: 3px; position: relative; cursor: pointer;
@@ -152,11 +152,11 @@ a.pill:hover { text-decoration: underline; }
 .fade-in { animation: fadeIn .35s var(--ease); }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } }
 
-/* ---------- Hacker console (status bar) ---------- */
-.console { flex: none; height: 74px; overflow: hidden; padding: 5px 10px; background: #050b05; color: var(--matrix);
-  font: 11px/1.45 Consolas, "Lucida Console", monospace; border-top: 2px solid #0a246a;
-  display: flex; flex-direction: column; justify-content: flex-end; text-shadow: 0 0 4px #3cff6b88; }
-.console div { unicode-bidi: plaintext; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* ---------- Hacker console (Terminal app) ---------- */
+.console { flex: 1; min-width: 0; overflow-y: auto; padding: 8px 12px; user-select: text; background: #050b05; color: var(--matrix);
+  font: 11px/1.45 Consolas, "Lucida Console", monospace;
+  text-shadow: 0 0 4px #3cff6b88; }
+.console div { unicode-bidi: plaintext; text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; }
 .console .err { color: #ff6b6b; text-shadow: 0 0 4px #ff6b6b88; }
 .console .warn { color: #ffd43b; text-shadow: 0 0 4px #ffd43b88; }
 .console .cursor::after { content: "█"; animation: blink 1s steps(1) infinite; }
@@ -169,7 +169,7 @@ a.pill:hover { text-decoration: underline; }
 
 /* ---------- Desktop + XP taskbar ---------- */
 .desk { flex: 1; min-height: 0; position: relative; display: flex; }
-.desktop { position: absolute; inset: 0; background: #3a6ea5 url("bg.webp") center / cover no-repeat; }
+.desktop { position: absolute; inset: 0; background: #3a6ea5 url("bg001.png") center / cover no-repeat; }
 .app { position: absolute; inset: 0; background: var(--face);
   transform-origin: var(--task-x, 60px) calc(100% + 110px); transition: transform .32s var(--ease), opacity .28s, visibility .32s; }
 [dir=rtl] .app { --task-x: calc(100% - 60px); }
@@ -179,13 +179,17 @@ a.pill:hover { text-decoration: underline; }
   display: flex; flex-flow: column wrap; align-content: flex-start; gap: 10px; }
 .icon { width: 84px; padding: 4px 2px; border: 0; background: none; cursor: pointer;
   display: flex; flex-direction: column; align-items: center; gap: 4px; font: 11px Tahoma, sans-serif; color: #fff; }
-.icon-pic { font-size: 32px; line-height: 38px; filter: drop-shadow(1px 2px 2px #0008); }
-.icon-name { padding: 1px 4px; text-align: center; text-shadow: 1px 1px 2px #000; border: 1px solid transparent; }
+.icon-pic { filter: drop-shadow(1px 2px 2px #0008); }
+.icon-pic img { display: block; width: 38px; height: 38px; }
+.icon-name { padding: 1px 4px; text-align: center; text-shadow: 0 0 2px #000, 0 0 3px #000, 1px 1px 3px #000, 0 0 6px #000a; border: 1px solid transparent; }
 .icon:hover .icon-pic { filter: drop-shadow(1px 2px 2px #0008) brightness(1.15); }
 .icon.selected .icon-name { background: #316ac5; border: 1px dotted #ffffffa0; text-shadow: none; }
 .icon:focus { outline: none; }
 .icon:focus-visible .icon-name { border: 1px dotted #fff; }
-/* Sample apps */
+/* Apps with a page of their own (ui/apps/): the panel holds an iframe, the page uses this same file. */
+.app iframe { flex: 1; min-width: 0; border: 0; }
+.frame { display: flex; background: var(--face); }
+.grip { position: absolute; top: 0; bottom: 0; width: 6px; z-index: 10; } /* 6 = EDGE in app.js */
 .demo { flex: 1; min-width: 0; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
 .xplist { width: 100%; border-collapse: collapse; }
 .xplist th { font-weight: normal; text-align: start; padding: 3px 8px; border: 1px solid #d6d2c2;
@@ -193,7 +197,6 @@ a.pill:hover { text-decoration: underline; }
 .xplist td { padding: 4px 8px; }
 .xplist tr:hover td { background: #316ac5; color: #fff; }
 .sunken.list { padding: 0; }
-#notes { font-size: 12px; }
 
 .taskbar { flex: none; height: 30px; display: flex; align-items: stretch; user-select: none;
   background: linear-gradient(180deg, #3168d5 0%, #4993e6 6%, #2157d7 12%, #2663e0 90%, #1941a5 100%);
@@ -205,7 +208,15 @@ a.pill:hover { text-decoration: underline; }
   position: relative; overflow: hidden; transition: background .2s, box-shadow .2s; }
 .task:hover { background: linear-gradient(180deg, #6aa3f7, #4c89ee 45%, #3b78e6); }
 .task.active { background: linear-gradient(180deg, #1c4bb8, #1e52c4); box-shadow: inset 1px 1px 2px #0b2a75; font-weight: bold; }
-.task-ico { font-size: 13px; }
+.task[hidden] { display: none; }
+.task-ico img { display: block; width: 16px; height: 16px; }
+/* XP balloon above the tray: results and errors while the Terminal is not open. */
+.balloon { position: absolute; bottom: 38px; inset-inline-end: 12px; max-width: 320px; z-index: 40; padding: 8px 12px; cursor: pointer;
+  font: 11px/1.45 Tahoma, sans-serif; text-align: start; color: #000; background: #ffffe1; border: 1px solid #000; border-radius: 7px;
+  box-shadow: 2px 2px 3px #0005; overflow-wrap: anywhere; animation: menuIn .16s var(--ease); }
+.balloon[hidden] { display: none; }
+.balloon::after { content: ""; position: absolute; top: 100%; inset-inline-end: 24px; margin-top: -5px; width: 9px; height: 9px;
+  background: inherit; border: solid #000; border-width: 0 1px 1px 0; transform: rotate(45deg); }
 .tray { display: flex; align-items: center; gap: 8px; padding-inline: 12px 10px; color: #fff;
   background: linear-gradient(180deg, #0c59b9 0%, #139ee9 6%, #18b9f0 12%, #1490e6 90%, #0b5fc2 100%);
   border-inline-start: 1px solid #0a3e94; box-shadow: inset 1px 0 0 #1ab4f3; }
@@ -233,15 +244,7 @@ a.pill:hover { text-decoration: underline; }
 .langmenu .chk { width: 16px; text-align: center; font-size: 12px; }
 .langmenu [aria-checked=true] .chk::before { content: "\2714"; }
 .tray-net { display: grid; cursor: default; }
-.tray-net svg .pc rect { fill: #d7e4f5; stroke: #1b3c73; stroke-width: .6; }
-.tray-net svg .pc .scr { fill: #2b5ea8; stroke: none; transition: fill .15s; }
-.tray-net.busy .front .scr { animation: netblink .5s steps(1) infinite; }
-.tray-net.busy .back .scr { animation: netblink .5s steps(1) infinite .25s; }
-@keyframes netblink { 50% { fill: #9fe7ff; } }
-.tray-net svg .off { display: none; }
-.tray-net.offline svg .off { display: inline; }
-.tray-net svg .off circle { fill: #d93a2b; stroke: #fff; stroke-width: .8; }
-.tray-net svg .off path { stroke: #fff; stroke-width: 1.3; stroke-linecap: round; }
+.tray-net img { width: 16px; height: 16px; display: block; }
 .clock { display: flex; flex-direction: column; align-items: center; line-height: 1.1; font: 11px Tahoma, sans-serif;
   text-shadow: 0 1px #0004; cursor: default; }
 .clock b { font-weight: normal; }

@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body class="frame">
+<!-- SAMPLE app with made-up data: a placeholder until the real one exists. -->
+<main class="demo">
+  <h1 data-i18n="sample.servers"></h1>
+  <p class="hint" data-i18n="sample.sample"></p>
+  <div class="sunken list"><table class="xplist">
+    <thead><tr><th data-i18n="servers.name"></th><th data-i18n="servers.map"></th><th data-i18n="servers.players"></th></tr></thead>
+    <tbody>
+      <tr><td>Example server 1</td><td>Example map A</td><td><bdi dir="ltr">12 / 32</bdi></td></tr>
+      <tr><td>Example server 2</td><td>Example map B</td><td><bdi dir="ltr">3 / 16</bdi></td></tr>
+    </tbody></table></div>
+  <div class="row"><button class="btn primary" data-i18n="servers.join"></button></div>
+</main>
+<script>
+parent.launcher.addStrings({
+  he: { "servers.name": "שם", "servers.map": "מפה", "servers.players": "שחקנים", "servers.join": "הצטרף" },
+  en: { "servers.name": "Name", "servers.map": "Map", "servers.players": "Players", "servers.join": "Join" },
+});
+</script>
+</body>
+</html>

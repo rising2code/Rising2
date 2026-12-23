@@ -38,7 +38,14 @@ func comCall(obj unsafe.Pointer, slot int, args ...uintptr) uintptr {
 
 func comRelease(obj unsafe.Pointer) { comCall(obj, 2) }
 
-func ptr[T any](p *T) uintptr { return uintptr(unsafe.Pointer(p)) }
+// ptr turns a pointer into a system call argument. Storing it in a global makes Go keep the
+// variable on the heap: one on the stack could move before Windows writes to it.
+func ptr[T any](p *T) uintptr {
+	ptrSink = unsafe.Pointer(p)
+	return uintptr(ptrSink)
+}
+
+var ptrSink unsafe.Pointer
 
 // dropHandler is a minimal COM object implementing ICoreWebView2WebMessageReceivedEventHandler.
 type dropHandler struct{ vtbl *[4]uintptr }
@@ -105,20 +112,28 @@ func dropInvoke(this, sender, args unsafe.Pointer) uintptr {
 	return 0
 }
 
-// enableFileDrop makes dropped files reach the page as full paths via window.__dropped(path).
-// go-webview2 keeps its Chromium object in an unexported field, so we read it with reflect.
-func enableFileDrop(w webview2.WebView) bool {
+// webviewCore returns go-webview2's Chromium object and its ICoreWebView2 (release it when done).
+// go-webview2 keeps the first in an unexported field, so we read it with reflect.
+func webviewCore(w webview2.WebView) (*edge.Chromium, unsafe.Pointer) {
 	f := reflect.ValueOf(w).Elem().FieldByName("browser")
 	if !f.IsValid() {
-		return false
+		return nil, nil
 	}
 	chromium, ok := reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().Interface().(*edge.Chromium)
 	if !ok || chromium.GetController() == nil {
-		return false
+		return nil, nil
 	}
-	controller := unsafe.Pointer(chromium.GetController())
 	var core unsafe.Pointer
-	if comCall(controller, 25, ptr(&core)) != 0 || core == nil { // get_CoreWebView2
+	if comCall(unsafe.Pointer(chromium.GetController()), 25, ptr(&core)) != 0 { // get_CoreWebView2
+		return nil, nil
+	}
+	return chromium, core
+}
+
+// enableFileDrop makes dropped files reach the page as full paths via window.__dropped(path).
+func enableFileDrop(w webview2.WebView) bool {
+	_, core := webviewCore(w)
+	if core == nil {
 		return false
 	}
 	defer comRelease(core)
